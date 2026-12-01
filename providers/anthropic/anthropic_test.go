@@ -1390,7 +1390,7 @@ func TestStream_FinishUsesMessageStartInputUsage(t *testing.T) {
 	require.Equal(t, int64(139956), finishes[0].Usage.CacheReadTokens)
 	require.Equal(t, int64(7770), finishes[0].Usage.CacheCreationTokens)
 	require.Equal(t, int64(4996), finishes[0].Usage.OutputTokens)
-	require.Equal(t, int64(4998), finishes[0].Usage.TotalTokens)
+	require.Equal(t, int64(152724), finishes[0].Usage.TotalTokens)
 }
 
 func TestStream_RequiresMessageStopBeforeFinish(t *testing.T) {
