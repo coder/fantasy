@@ -9,8 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/charmbracelet/openai-go/option"
 	brrr "github.com/molecule-man/go-brrr"
+	"github.com/openai/openai-go/v3/option"
 )
 
 // Request compression is for clients that re-upload a whole conversation on

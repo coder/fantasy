@@ -8,7 +8,7 @@ import (
 	"charm.land/fantasy"
 	"charm.land/fantasy/providers/google"
 	"charm.land/fantasy/providers/openai"
-	openaisdk "github.com/charmbracelet/openai-go"
+	openaisdk "github.com/openai/openai-go/v3"
 	"github.com/stretchr/testify/require"
 )
 
