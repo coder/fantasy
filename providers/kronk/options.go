@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"charm.land/fantasy"
+	"github.com/ardanlabs/kronk/sdk/kronk/applog"
 	"github.com/ardanlabs/kronk/sdk/kronk/model"
 )
 
@@ -128,7 +129,7 @@ func WithLoadMode(v model.LoadMode) Option {
 }
 
 // WithLog configures the logger used by model operations.
-func WithLog(v model.Logger) Option {
+func WithLog(v applog.Logger) Option {
 	return withModelOption(model.WithLog(v))
 }
 
@@ -271,11 +272,6 @@ func WithYarnOrigCtx(v int) Option {
 // WithQueueDepth configures the model admission queue depth.
 func WithQueueDepth(v int) Option {
 	return withModelOption(model.WithQueueDepth(v))
-}
-
-// WithSessionStoreFactory configures the model session store factory.
-func WithSessionStoreFactory(v model.SessionStoreFactory) Option {
-	return withModelOption(model.WithSessionStoreFactory(v))
 }
 
 func withModelOption(opt model.Option) Option {

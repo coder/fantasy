@@ -198,8 +198,10 @@ const (
 	ServiceTierAuto ServiceTier = "auto"
 	// ServiceTierFlex represents the flex service tier.
 	ServiceTierFlex ServiceTier = "flex"
-	// ServiceTierPriority represents the priority service tier.
+	// ServiceTierPriority represents the priority service tier, now an alias of fast.
 	ServiceTierPriority ServiceTier = "priority"
+	// ServiceTierFast represents the fast service tier.
+	ServiceTierFast ServiceTier = "fast"
 )
 
 // TextVerbosity represents the text verbosity level for OpenAI Responses API.
@@ -362,10 +364,6 @@ func ParseResponsesOptions(data map[string]any) (*ResponsesProviderOptions, erro
 // that predates it.
 var responsesGenerationPattern = regexp.MustCompile(`gpt-(?:[4-9]|[1-9]\d)`)
 
-// reasoningGenerationPattern is the subset of those generations that reason:
-// gpt-5 and everything after it, never gpt-4.
-var reasoningGenerationPattern = regexp.MustCompile(`gpt-(?:[5-9]|[1-9]\d)`)
-
 // IsResponsesModel checks if a model ID is a Responses API model for OpenAI.
 func IsResponsesModel(modelID string) bool {
 	return slices.Contains(responsesModelIDs, modelID) ||
@@ -374,8 +372,7 @@ func IsResponsesModel(modelID string) bool {
 
 // IsResponsesReasoningModel checks if a model ID is a Responses API reasoning model for OpenAI.
 func IsResponsesReasoningModel(modelID string) bool {
-	return slices.Contains(responsesReasoningModelIDs, modelID) ||
-		responsesGenerationPattern.MatchString(strings.ToLower(modelID))
+	return IsResponsesModel(modelID) && isResponsesReasoningModel(modelID)
 }
 
 // SearchContextSize controls how much context window space the
