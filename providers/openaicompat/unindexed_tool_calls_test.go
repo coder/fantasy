@@ -389,6 +389,41 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			wantStarted: []string{"a", "a"},
 		},
 		{
+			name: "same-name openers with new ids and empty arguments on one wire index",
+			chunks: []string{
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":""}}`),
+				chunk(`{"index":0,"function":{"arguments":"{\"x\":1}"}}`),
+				chunk(`{"index":0,"id":"b","type":"function","function":{"name":"f","arguments":""}}`),
+				chunk(`{"index":0,"function":{"arguments":"{\"x\":2}"}}`),
+			},
+			want: []string{`a:f={"x":1}`, `b:f={"x":2}`},
+		},
+		{
+			name: "same-name call with a new id on one wire index before the first completes",
+			chunks: []string{
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"index":0,"id":"b","type":"function","function":{"name":"f","arguments":"{\"y\":2}"}}`),
+			},
+			want: []string{`a:f={"x":`, `b:f={"y":2}`},
+		},
+		{
+			name: "nameless fragments with a fresh id each and no index",
+			chunks: []string{
+				chunk(`{"id":"call_A","type":"function","function":{"name":"list_dir","arguments":""}}`),
+				chunk(`{"id":"frag1","function":{"arguments":"{\"pa"}}`),
+				chunk(`{"id":"frag2","function":{"arguments":"th\": 1}"}}`),
+			},
+			want: []string{`call_A:list_dir={"path": 1}`},
+		},
+		{
+			name: "indexed opener without id continued by a named delta carrying an id",
+			chunks: []string{
+				chunk(`{"index":0,"type":"function","function":{"name":"f","arguments":""}}`),
+				chunk(`{"index":0,"id":"x","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
+			},
+			want: []string{`tool-call-0:f={"x":1}`},
+		},
+		{
 			name: "id-less stream cut mid-arguments by length",
 			chunks: []string{
 				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
