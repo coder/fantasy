@@ -48,9 +48,9 @@ func TestIsResponsesReasoningModel(t *testing.T) {
 		{"gpt-6-astra", true},
 		{"o4-mini", true},
 		{"gpt-oss-120b", true},
+		{"gpt-5-chat-latest", true},
 
 		{"gpt-4.1-mini", false},
-		{"gpt-5-chat-latest", false},
 		{"gpt-3-turbo-instruct", false},
 		{"some-custom-model", false},
 	}

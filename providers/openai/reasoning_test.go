@@ -28,9 +28,9 @@ func TestReasoningModelDetection(t *testing.T) {
 		{"openai.gpt-oss-120b-1:0", true, true},
 		{"codex-mini-latest", true, true},
 		{"computer-use-preview", true, true},
+		{"gpt-5-chat-latest", true, true},
+		{"gpt-5.1-chat", true, true},
 
-		{"gpt-5-chat-latest", false, false},
-		{"gpt-5.1-chat", false, false},
 		{"chatgpt-4o-latest", false, false},
 		{"gpt-4o", false, false},
 		{"gpt-4.1-mini", false, false},
