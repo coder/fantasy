@@ -149,6 +149,7 @@ type streamToolCall struct {
 	hasFinished bool
 }
 
+// PROSE: stale, every delta now goes through one decision: pick a candidate call by bound wire index, then id, then latest call; continue it unless the delta shows evidence of a new call. Indexed-only spec streams still keep each wire index as its key.
 // toolCallKeys assigns non-colliding toolCalls map keys to streamed tool-call
 // deltas when a provider omits the index field, which the SDK decodes as 0, or
 // reuses a wire index for distinct calls. Indexed-only streams that follow the
@@ -157,18 +158,14 @@ type streamToolCall struct {
 // calls take keys above every key committed so far.
 type toolCallKeys struct {
 	byWireIndex map[int64]int64
-	// wireBound tracks keys claimed by a wire index, whereas used also
-	// includes keys of calls created from unindexed deltas.
-	wireBound map[int64]bool
-	used      map[int64]bool
-	next      int64
-	latest    int64
+	used        map[int64]bool
+	next        int64
+	latest      int64
 }
 
 func newToolCallKeys() *toolCallKeys {
 	return &toolCallKeys{
 		byWireIndex: make(map[int64]int64),
-		wireBound:   make(map[int64]bool),
 		used:        make(map[int64]bool),
 		latest:      -1,
 	}
@@ -177,81 +174,66 @@ func newToolCallKeys() *toolCallKeys {
 // resolve returns the toolCalls key for delta without recording it, leaving
 // key allocation and latest unchanged until commit runs.
 func (k *toolCallKeys) resolve(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
-	if delta.JSON.Index.Valid() {
-		return k.forWireIndex(toolCalls, delta)
+	key, ok := k.candidate(toolCalls, delta)
+	if ok && !k.startsNewToolCall(toolCalls[key], key, delta) {
+		return key
 	}
-	return k.forUnindexed(toolCalls, delta)
+	return k.newKey(delta)
 }
 
+// PROSE: commit records key as used and makes it the latest call; an indexed delta also binds its wire index to key, which rebinds the index after a split and binds an index-less opener to the index of its continuation.
 func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCall, key int64) {
 	if delta.JSON.Index.Valid() {
 		k.byWireIndex[delta.Index] = key
-		k.wireBound[key] = true
 	}
 	k.used[key] = true
 	k.next = max(k.next, key+1)
 	k.latest = key
 }
 
-// forWireIndex resolves an indexed delta: a bound wire index reuses its key
-// unless the delta carries a different non-empty id; an unseen wire index binds
-// to an unbound call with the same id when the delta has no function name,
-// keeps its own wire index when free, or remaps to k.next on collision.
-func (k *toolCallKeys) forWireIndex(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
-	index := delta.Index
-	if key, ok := k.byWireIndex[index]; ok {
-		// Ollama and LiteLLM reuse wire index 0 for distinct parallel calls;
-		// spec-compliant streams send the id once or repeat it, so they never
-		// take this branch.
-		if delta.ID != "" && delta.ID != toolCalls[key].id {
-			return k.next
+// PROSE: candidate picks the call a delta most likely belongs to: the call bound to its wire index, else the newest call with its id, else (no index and no id) the latest call. Ids and indexes only choose the candidate; they never split a call on their own.
+func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) (int64, bool) {
+	indexed := delta.JSON.Index.Valid()
+	if indexed {
+		if key, ok := k.byWireIndex[delta.Index]; ok {
+			return key, true
 		}
-		return key
 	}
 
-	if key, ok := k.unboundContinuation(toolCalls, delta); ok {
-		return key
-	}
-
-	if k.used[index] {
-		return k.next
-	}
-	return index
-}
-
-// unboundContinuation matches a nameless indexed delta to the newest unbound
-// call with the same id. A named delta starts a new call instead so duplicate
-// ids remain visible to consumers.
-func (k *toolCallKeys) unboundContinuation(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) (int64, bool) {
-	if delta.ID == "" || delta.Function.Name != "" {
-		return 0, false
-	}
-	key, ok := latestKeyWithID(toolCalls, delta.ID)
-	if !ok || k.wireBound[key] {
-		return 0, false
-	}
-	return key, true
-}
-
-// forUnindexed matches an unindexed delta with an id against the newest call
-// with that id (indexed or not), starting a new call on a duplicate id once the
-// matched call's arguments are complete JSON and the delta carries a name; an
-// id-less delta matches k.latest. New calls take k.next so they never collide
-// and sort in creation order.
-func (k *toolCallKeys) forUnindexed(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	if delta.ID != "" {
-		key, ok := latestKeyWithID(toolCalls, delta.ID)
-		if !ok || startsDuplicateToolCall(toolCalls[key], delta) {
-			return k.next
-		}
-		return key
+		return latestKeyWithID(toolCalls, delta.ID)
 	}
 
-	latest, ok := toolCalls[k.latest]
-	if !ok || startsUnidentifiedToolCall(latest, delta) {
-		return k.next
+	if !indexed {
+		_, ok := toolCalls[k.latest]
+		return k.latest, ok
 	}
-	return k.latest
+	return 0, false
+}
+
+// PROSE: startsNewToolCall requires a function name plus either complete JSON on the candidate and non-blank arguments on the delta, or an explicit index the candidate is not bound to (a named call at a new index that reuses an id, as in chatd's duplicate-id check). Spec continuations carry no name, so they always continue.
+func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
+	if delta.Function.Name == "" {
+		return false
+	}
+
+	if json.Valid([]byte(current.arguments)) && strings.TrimSpace(delta.Function.Arguments) != "" {
+		return true
+	}
+
+	if !delta.JSON.Index.Valid() {
+		return false
+	}
+	bound, ok := k.byWireIndex[delta.Index]
+	return !ok || bound != key
+}
+
+// PROSE: newKey keeps the wire index as the key when it is free, so spec streams key by wire index; otherwise it takes the next key above every key used so far.
+func (k *toolCallKeys) newKey(delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
+	if delta.JSON.Index.Valid() && !k.used[delta.Index] {
+		return delta.Index
+	}
+	return k.next
 }
 
 // latestKeyWithID returns the highest key among calls with id, which is the
@@ -266,38 +248,6 @@ func latestKeyWithID(toolCalls map[int64]streamToolCall, id string) (int64, bool
 		}
 	}
 	return latest, found
-}
-
-// startsDuplicateToolCall reports whether a named delta reuses the id of a call
-// whose arguments are already complete JSON, keeping the second call separate
-// so consumers see the duplicate id while name-repeating partial fragments
-// still continue the first call.
-func startsDuplicateToolCall(existing streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
-	return delta.Function.Name != "" && json.Valid([]byte(existing.arguments))
-}
-
-// startsUnidentifiedToolCall reports whether an index-less, id-less delta opens
-// a new call after latest. A different non-empty name starts a new call; a
-// repeated name starts one only once latest has complete JSON arguments and the
-// delta begins new arguments, so name-repeating fragments stay attached.
-func startsUnidentifiedToolCall(latest streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
-	name := delta.Function.Name
-	if name == "" {
-		return false
-	}
-	if name != latest.name {
-		return true
-	}
-	return json.Valid([]byte(latest.arguments)) && opensArguments(delta.Function.Arguments)
-}
-
-// opensArguments reports whether an arguments fragment can open a new call:
-// non-empty and starting with '{' or '[' after trimming whitespace. Empty and
-// whitespace-only fragments return false so trailing deltas stay on the latest
-// call.
-func opensArguments(arguments string) bool {
-	trimmed := strings.TrimSpace(arguments)
-	return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
 }
 
 // responseCapture holds the raw HTTP response of a call so response headers
