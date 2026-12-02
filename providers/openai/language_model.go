@@ -157,15 +157,16 @@ type streamToolCall struct {
 // each wire index as its key.
 type toolCallKeys struct {
 	byWireIndex map[int64]int64
-	used        map[int64]bool
-	next        int64
-	latest      int64
+	// PROSE: created holds each used key's creation sequence number, so the newest call is found by arrival rather than by key, which out-of-order wire indexes make unreliable; a key is used when it is present here.
+	created map[int64]int
+	next    int64
+	latest  int64
 }
 
 func newToolCallKeys() *toolCallKeys {
 	return &toolCallKeys{
 		byWireIndex: make(map[int64]int64),
-		used:        make(map[int64]bool),
+		created:     make(map[int64]int),
 		latest:      -1,
 	}
 }
@@ -180,6 +181,7 @@ func (k *toolCallKeys) resolve(toolCalls map[int64]streamToolCall, delta openai.
 	return k.newKey(delta)
 }
 
+// PROSE: stale, commit now records the creation sequence number the first time a key is used, replacing the used set.
 // commit records key as used and sets it as latest. For indexed deltas it also
 // binds the wire index to key, rebinding after a split and binding an
 // index-less opener when a later continuation carries an explicit index.
@@ -187,7 +189,9 @@ func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCal
 	if delta.JSON.Index.Valid() {
 		k.byWireIndex[delta.Index] = key
 	}
-	k.used[key] = true
+	if _, ok := k.created[key]; !ok {
+		k.created[key] = len(k.created)
+	}
 	k.next = max(k.next, key+1)
 	k.latest = key
 }
@@ -205,7 +209,7 @@ func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta opena
 	}
 
 	if delta.ID != "" {
-		return latestKeyWithID(toolCalls, delta.ID)
+		return k.newestWithID(toolCalls, delta.ID)
 	}
 
 	if !indexed {
@@ -244,24 +248,25 @@ func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delt
 // newKey keeps an unused wire index as its key so indexed spec streams keep
 // wire-index keys, and falls back to k.next above every key committed so far.
 func (k *toolCallKeys) newKey(delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
-	if delta.JSON.Index.Valid() && !k.used[delta.Index] {
+	if _, used := k.created[delta.Index]; delta.JSON.Index.Valid() && !used {
 		return delta.Index
 	}
 	return k.next
 }
 
+// PROSE: stale, newestWithID picks the most recently created call with id by creation sequence, not the highest key.
 // latestKeyWithID returns the highest key among calls with id, which is the
 // newest call with that id so follow-up deltas attach to it.
-func latestKeyWithID(toolCalls map[int64]streamToolCall, id string) (int64, bool) {
+func (k *toolCallKeys) newestWithID(toolCalls map[int64]streamToolCall, id string) (int64, bool) {
 	found := false
-	var latest int64
+	var newest int64
 	for key, tc := range toolCalls {
-		if tc.id == id && (!found || key > latest) {
-			latest = key
+		if tc.id == id && (!found || k.created[key] > k.created[newest]) {
+			newest = key
 			found = true
 		}
 	}
-	return latest, found
+	return newest, found
 }
 
 // responseCapture holds the raw HTTP response of a call so response headers
