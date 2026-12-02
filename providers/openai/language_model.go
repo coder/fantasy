@@ -149,6 +149,39 @@ type streamToolCall struct {
 	hasFinished bool
 }
 
+// PROSE: unindexedToolCallKey picks the toolCalls key for a delta without an index (Gemini sends each parallel call whole, unindexed, and the SDK decodes the index as 0); explain when a delta starts a new call versus continues the latest one.
+func unindexedToolCallKey(toolCalls map[int64]streamToolCall, latest int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
+	if latest < 0 {
+		return nextToolCallKey(toolCalls)
+	}
+
+	if startsNewToolCall(toolCalls[latest], delta) {
+		return latest + 1
+	}
+	return latest
+}
+
+// PROSE: nextToolCallKey returns the key after every existing call so the first unindexed call never collides with an indexed one.
+func nextToolCallKey(toolCalls map[int64]streamToolCall) int64 {
+	next := int64(0)
+	for idx := range toolCalls {
+		next = max(next, idx+1)
+	}
+	return next
+}
+
+// PROSE: startsNewToolCall reports whether delta opens a new call: a different id, or a name without an id once current's arguments are complete JSON; anything else is a fragment of current.
+func startsNewToolCall(current streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
+	switch {
+	case delta.ID != "":
+		return delta.ID != current.id
+	case delta.Function.Name != "":
+		return json.Valid([]byte(current.arguments))
+	default:
+		return false
+	}
+}
+
 // responseCapture holds the raw HTTP response of a call so response headers
 // can be surfaced through provider metadata. Capturing is only enabled when
 // a header func is configured on the language model.
@@ -474,6 +507,8 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 	stream := o.client.Chat.Completions.NewStreaming(ctx, *params, capture.requestOptions(o.headerFunc, append(callUARequestOptions(call), callHeadersRequestOptions(call)...))...)
 	isActiveText := false
 	toolCalls := make(map[int64]streamToolCall)
+	// PROSE: latestUnindexed is the toolCalls key of the latest call created from a delta without an index; -1 until the first one.
+	latestUnindexed := int64(-1)
 
 	providerMetadata := fantasy.ProviderMetadata{
 		Name: &ProviderMetadata{},
@@ -560,6 +595,11 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 					}
 
 					for _, toolCallDelta := range choice.Delta.ToolCalls {
+						if !toolCallDelta.JSON.Index.Valid() {
+							latestUnindexed = unindexedToolCallKey(toolCalls, latestUnindexed, toolCallDelta)
+							toolCallDelta.Index = latestUnindexed
+						}
+
 						if existingToolCall, ok := toolCalls[toolCallDelta.Index]; ok {
 							if toolCallDelta.Function.Arguments != "" {
 								existingToolCall.arguments += toolCallDelta.Function.Arguments
