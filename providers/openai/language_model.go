@@ -149,7 +149,10 @@ type streamToolCall struct {
 	hasFinished bool
 }
 
-// PROSE: toolCallKeys maps stream tool-call deltas to toolCalls keys: indexed-only streams keep key = wire index, deltas without an index are correlated by id or by the latest call, and keys never collide.
+// toolCallKeys assigns non-colliding toolCalls map keys to streamed tool-call
+// deltas when a provider omits the index field, which the SDK decodes as 0.
+// Indexed-only streams keep each wire index as its key; synthetic and remapped
+// calls take keys above every key committed so far.
 type toolCallKeys struct {
 	byWireIndex map[int64]int64
 	used        map[int64]bool
@@ -165,7 +168,8 @@ func newToolCallKeys() *toolCallKeys {
 	}
 }
 
-// PROSE: resolve returns the key for delta without recording it, so a delta that is later skipped leaves no trace; commit records it.
+// resolve returns the toolCalls key for delta without recording it, leaving
+// key allocation and latest unchanged until commit runs.
 func (k *toolCallKeys) resolve(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	if delta.JSON.Index.Valid() {
 		return k.forWireIndex(delta.Index)
@@ -173,7 +177,6 @@ func (k *toolCallKeys) resolve(toolCalls map[int64]streamToolCall, delta openai.
 	return k.forUnindexed(toolCalls, delta)
 }
 
-// PROSE: commit records key as used, maps the delta's wire index to it, and makes it the latest call.
 func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCall, key int64) {
 	if delta.JSON.Index.Valid() {
 		k.byWireIndex[delta.Index] = key
@@ -183,7 +186,9 @@ func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCal
 	k.latest = key
 }
 
-// PROSE: forWireIndex keeps key = wire index unless a synthetic call already took that key, in which case the wire index gets a fresh key.
+// forWireIndex keeps index as its own key unless another call already holds
+// that key, in which case index is remapped once to k.next and reused on
+// subsequent deltas.
 func (k *toolCallKeys) forWireIndex(index int64) int64 {
 	if key, ok := k.byWireIndex[index]; ok {
 		return key
@@ -194,7 +199,10 @@ func (k *toolCallKeys) forWireIndex(index int64) int64 {
 	return index
 }
 
-// PROSE: forUnindexed correlates a delta without an index: by id when it has one, otherwise against the latest call; explain the rule and why a fresh key is k.next.
+// forUnindexed matches an unindexed delta with an id against any existing call
+// (indexed or not), and matches an id-less delta against k.latest. New calls
+// take k.next so they do not collide with existing keys and sort in creation
+// order.
 func (k *toolCallKeys) forUnindexed(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	if delta.ID != "" {
 		for key, tc := range toolCalls {
@@ -212,7 +220,10 @@ func (k *toolCallKeys) forUnindexed(toolCalls map[int64]streamToolCall, delta op
 	return k.latest
 }
 
-// PROSE: startsUnidentifiedToolCall decides whether a delta with no index and no id opens a new call after latest: a different name does; the same name does only when latest's arguments are complete JSON and the delta's arguments look like the start of new arguments.
+// startsUnidentifiedToolCall reports whether an index-less, id-less delta opens
+// a new call after latest. A different non-empty name starts a new call; a
+// repeated name starts one only once latest has complete JSON arguments and the
+// delta begins new arguments, so name-repeating fragments stay attached.
 func startsUnidentifiedToolCall(latest streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
 	name := delta.Function.Name
 	if name == "" {
@@ -224,7 +235,10 @@ func startsUnidentifiedToolCall(latest streamToolCall, delta openai.ChatCompleti
 	return json.Valid([]byte(latest.arguments)) && opensArguments(delta.Function.Arguments)
 }
 
-// PROSE: opensArguments reports whether a fragment can begin a new call's arguments; a whitespace-only fragment cannot, since it is trailing whitespace of the latest call.
+// opensArguments reports whether an arguments fragment can open a new call:
+// empty (arguments arrive later) or starting with '{' or '[' after trimming
+// whitespace. Whitespace-only fragments return false so trailing whitespace
+// stays on the previous call.
 func opensArguments(arguments string) bool {
 	if arguments == "" {
 		return true
@@ -789,10 +803,11 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 				return
 			}
 
-			// PROSE: stale, keys equal wire indexes only for indexed-only streams; synthetic and remapped calls sort in creation order.
-			// Finalize tool calls in index order after the stream completes.
-			// When truncated, skip ToolCall parts to prevent agents from
-			// dispatching calls with incomplete arguments.
+			// Finalize tool calls in key order (wire-index order for
+			// indexed-only streams; first-seen order for synthetic and
+			// remapped calls). When truncated, skip ToolCall parts to
+			// prevent agents from dispatching calls with incomplete
+			// arguments.
 			indices := make([]int64, 0, len(toolCalls))
 			for idx := range toolCalls {
 				indices = append(indices, idx)

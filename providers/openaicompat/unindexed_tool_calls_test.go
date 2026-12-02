@@ -49,7 +49,10 @@ type toolCallStream struct {
 	finish  fantasy.FinishReason
 }
 
-// PROSE: collectCalls checks the per-id part sequence (one ToolInputStart, deltas, one ToolInputEnd, at most one ToolCall with the start's name and the concatenated deltas as input, allowing the "{}" backfill for calls that streamed no arguments).
+// collectCalls asserts the per-id lifecycle (ToolInputStart, deltas,
+// ToolInputEnd, and at most one ToolCall matching the start name and
+// concatenated deltas, allowing "{}" when no deltas streamed) and returns the
+// emitted calls, started ids, and finish reason.
 func collectCalls(t *testing.T, parts []fantasy.StreamPart) toolCallStream {
 	t.Helper()
 
