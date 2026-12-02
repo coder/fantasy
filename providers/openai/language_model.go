@@ -231,15 +231,15 @@ func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta opena
 	return 0, false
 }
 
-// PROSE: stale, the index evidence is now: the candidate's index (its bound index, or 0 when never bound) differs from the delta's, or the candidate was never bound and has complete JSON arguments.
 // startsNewToolCall reports whether delta opens a new call instead of
 // continuing current. A new call requires a function name plus one of: a name
 // differing from current's non-empty name (so one tool never receives another
 // tool's arguments); a non-empty id differing from current's provider-sent id;
 // complete JSON arguments on current with non-blank arguments on delta; or an
-// explicit wire index that current is not bound to when current was ever bound
-// to a wire index or already has complete JSON arguments. Spec continuations
-// carry no function name and always continue.
+// explicit wire index that differs from current's index (its bound wire index,
+// or 0 when never bound), or a never-bound current whose arguments already
+// parse as complete JSON. Spec continuations carry no function name and always
+// continue.
 func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
 	if delta.Function.Name == "" {
 		return false
@@ -263,10 +263,10 @@ func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delt
 	if !delta.JSON.Index.Valid() {
 		return false
 	}
-	// PROSE: stale, a never-bound candidate now counts as being at wire index 0 (how the SDK decodes a missing index), so it is continued only by an index 0 delta while its arguments are incomplete; a delta at any other index splits.
-	// Continue only a never-bound candidate with incomplete arguments (which
-	// gets its index bound in commit); split if current was ever bound to
-	// another index or already has complete JSON arguments.
+	// A never-bound candidate counts as sitting at wire index 0 (how the SDK
+	// decodes an absent index), so only an index 0 delta continues it while its
+	// arguments are incomplete; any other index or a complete or ever-bound
+	// candidate splits.
 	bound, ok := k.byWireIndex[delta.Index]
 	if ok && bound == key {
 		return false
