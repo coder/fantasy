@@ -49,6 +49,7 @@ type toolCallStream struct {
 	finish  fantasy.FinishReason
 }
 
+// PROSE: stale, ToolInputEnd is now counted per id and each ToolCall pairs with the not-yet-called call whose name and deltas match its input, since calls that share an id can finish in a different order than they started.
 // collectCalls asserts the per-call lifecycle (ToolInputStart, deltas,
 // ToolInputEnd, and at most one ToolCall matching the start name and
 // concatenated deltas, allowing "{}" when no deltas streamed). When several
@@ -60,29 +61,19 @@ func collectCalls(t *testing.T, parts []fantasy.StreamPart) toolCallStream {
 	type progress struct {
 		name   string
 		deltas string
-		ended  bool
 		called bool
 	}
 
 	var out toolCallStream
 	seen := map[string][]*progress{}
+	ends := map[string]int{}
+	called := map[string]int{}
 
-	newestOpen := func(id string) *progress {
-		calls := seen[id]
-		for i := len(calls) - 1; i >= 0; i-- {
-			if !calls[i].ended {
-				return calls[i]
-			}
+	matches := func(c *progress, p fantasy.StreamPart) bool {
+		if c.called || c.name != p.ToolCallName {
+			return false
 		}
-		return nil
-	}
-	oldest := func(id string, waiting func(*progress) bool) *progress {
-		for _, c := range seen[id] {
-			if waiting(c) {
-				return c
-			}
-		}
-		return nil
+		return c.deltas == p.ToolCallInput || (c.deltas == "" && p.ToolCallInput == "{}")
 	}
 
 	for _, p := range parts {
@@ -95,25 +86,26 @@ func collectCalls(t *testing.T, parts []fantasy.StreamPart) toolCallStream {
 			out.started = append(out.started, p.ID)
 
 		case fantasy.StreamPartTypeToolInputDelta:
-			c := newestOpen(p.ID)
-			require.NotNil(t, c, "ToolInputDelta without an open ToolInputStart for %s", p.ID)
-			c.deltas += p.Delta
+			calls := seen[p.ID]
+			require.Greater(t, len(calls), ends[p.ID], "ToolInputDelta without an open ToolInputStart for %s", p.ID)
+			calls[len(calls)-1].deltas += p.Delta
 
 		case fantasy.StreamPartTypeToolInputEnd:
-			c := oldest(p.ID, func(c *progress) bool { return !c.ended })
-			require.NotNil(t, c, "ToolInputEnd without an open ToolInputStart for %s", p.ID)
-			c.ended = true
+			require.Greater(t, len(seen[p.ID]), ends[p.ID], "ToolInputEnd without an open ToolInputStart for %s", p.ID)
+			ends[p.ID]++
 
 		case fantasy.StreamPartTypeToolCall:
-			c := oldest(p.ID, func(c *progress) bool { return !c.called })
-			require.NotNil(t, c, "ToolCall without a ToolInputStart for %s", p.ID)
-			require.True(t, c.ended, "ToolCall before ToolInputEnd for %s", p.ID)
-			c.called = true
-
-			require.Equal(t, c.name, p.ToolCallName, "ToolCall name differs from ToolInputStart for %s", p.ID)
-			if c.deltas != "" || p.ToolCallInput != "{}" {
-				require.Equal(t, c.deltas, p.ToolCallInput, "streamed input deltas differ from the final input for %s", p.ID)
+			require.Greater(t, ends[p.ID], called[p.ID], "ToolCall before ToolInputEnd for %s", p.ID)
+			var c *progress
+			for _, candidate := range seen[p.ID] {
+				if matches(candidate, p) {
+					c = candidate
+					break
+				}
 			}
+			require.NotNil(t, c, "ToolCall %s:%s=%s matches no started call's name and streamed deltas", p.ID, p.ToolCallName, p.ToolCallInput)
+			c.called = true
+			called[p.ID]++
 			out.calls = append(out.calls, streamedCall{id: p.ID, name: p.ToolCallName, input: p.ToolCallInput})
 
 		case fantasy.StreamPartTypeFinish:
@@ -122,9 +114,7 @@ func collectCalls(t *testing.T, parts []fantasy.StreamPart) toolCallStream {
 	}
 
 	for id, calls := range seen {
-		for _, c := range calls {
-			require.True(t, c.ended, "no ToolInputEnd for %s", id)
-		}
+		require.Equal(t, len(calls), ends[id], "ToolInputEnd count differs from ToolInputStart count for %s", id)
 	}
 	return out
 }
@@ -389,6 +379,16 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 				chunk(`{"index":0,"id":"frag2","function":{"arguments":"th\": \"repo\"}"}}`),
 			},
 			want: []string{`call_A:list_dir={"path": "repo"}`},
+		},
+		{
+			name: "id continuation after duplicate-id calls arrive at out-of-order indexes",
+			chunks: []string{
+				chunk(`{"index":1,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"y\":"}}`),
+				chunk(`{"id":"a","function":{"arguments":"2}"}}`),
+			},
+			want:        []string{`a:f={"y":2}`, `a:f={"x":1}`},
+			wantStarted: []string{"a", "a"},
 		},
 		{
 			name: "id-less stream cut mid-arguments by length",
