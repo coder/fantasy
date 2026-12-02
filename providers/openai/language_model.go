@@ -149,14 +149,15 @@ type streamToolCall struct {
 	hasFinished bool
 }
 
-// PROSE: stale, an unseen wire index can also bind to an existing unindexed call's key, not only its own key or a fresh one.
 // toolCallKeys assigns non-colliding toolCalls map keys to streamed tool-call
 // deltas when a provider omits the index field, which the SDK decodes as 0.
-// Indexed-only streams keep each wire index as its key; synthetic and remapped
-// calls take keys above every key committed so far.
+// Indexed-only streams keep each wire index as its key; an unseen wire index
+// can bind to an existing unindexed call with the same id, and synthetic or
+// remapped calls take keys above every key committed so far.
 type toolCallKeys struct {
 	byWireIndex map[int64]int64
-	// PROSE: wireBound holds keys some wire index maps to, unlike used, which also holds keys of calls created from unindexed deltas.
+	// wireBound tracks keys claimed by a wire index, whereas used also
+	// includes keys of calls created from unindexed deltas.
 	wireBound map[int64]bool
 	used      map[int64]bool
 	next      int64
@@ -191,17 +192,17 @@ func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCal
 	k.latest = key
 }
 
-// PROSE: stale, forWireIndex now also binds an unseen wire index to an unindexed call that has the delta's id.
-// forWireIndex keeps index as its own key unless another call already holds
-// that key, in which case index is remapped once to k.next and reused on
-// subsequent deltas.
+// forWireIndex resolves an indexed delta: an already-bound wire index reuses
+// its key; an unseen wire index binds to an unindexed call with the same id,
+// keeps its own wire index when free, or remaps to k.next on collision.
 func (k *toolCallKeys) forWireIndex(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	index := delta.Index
 	if key, ok := k.byWireIndex[index]; ok {
 		return key
 	}
 
-	// PROSE: an unindexed opener can be continued by an indexed delta with the same id; only calls no wire index has claimed are matched, so indexed-only streams never take this branch.
+	// Only match calls no wire index has claimed yet so indexed-only streams
+	// never take this branch.
 	if delta.ID != "" {
 		for key, tc := range toolCalls {
 			if tc.id == delta.ID && !k.wireBound[key] {
@@ -252,11 +253,10 @@ func startsUnidentifiedToolCall(latest streamToolCall, delta openai.ChatCompleti
 	return json.Valid([]byte(latest.arguments)) && opensArguments(delta.Function.Arguments)
 }
 
-// PROSE: stale, empty arguments no longer open a new call; a same-name delta with empty arguments continues the latest call.
 // opensArguments reports whether an arguments fragment can open a new call:
-// empty (arguments arrive later) or starting with '{' or '[' after trimming
-// whitespace. Whitespace-only fragments return false so trailing whitespace
-// stays on the previous call.
+// non-empty and starting with '{' or '[' after trimming whitespace. Empty and
+// whitespace-only fragments return false so trailing deltas stay on the latest
+// call.
 func opensArguments(arguments string) bool {
 	trimmed := strings.TrimSpace(arguments)
 	return strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[")
