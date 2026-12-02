@@ -282,12 +282,12 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`tool-call-0:f={"x":1} `},
 		},
 		{
-			name: "different names without ids, first with empty arguments",
+			name: "different names without ids, first with empty arguments, merge",
 			chunks: []string{
 				chunk(`{"type":"function","function":{"name":"f","arguments":""}}`),
 				chunk(`{"type":"function","function":{"name":"g","arguments":"{\"y\":2}"}}`),
 			},
-			want: []string{`tool-call-0:f={}`, `tool-call-1:g={"y":2}`},
+			want: []string{`tool-call-0:f={"y":2}`},
 		},
 		{
 			name: "leading empty id-less delta",
@@ -364,6 +364,23 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 				chunk(`{"index":0,"function":{"arguments":"2}"}}`),
 			},
 			want: []string{`a:f={"x":1}`, `b:g={"y":2}`},
+		},
+		{
+			name: "complete named calls with the same id at the same wire index",
+			chunks: []string{
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{}"}}`),
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"y\":2}"}}`),
+			},
+			want: []string{`a:f={}`, `a:f={"y":2}`},
+		},
+		{
+			name: "nameless fragments with a fresh id each at a bound wire index",
+			chunks: []string{
+				chunk(`{"index":0,"id":"call_A","type":"function","function":{"name":"list_dir","arguments":""}}`),
+				chunk(`{"index":0,"id":"frag1","function":{"arguments":"{\"pa"}}`),
+				chunk(`{"index":0,"id":"frag2","function":{"arguments":"th\": \"repo\"}"}}`),
+			},
+			want: []string{`call_A:list_dir={"path": "repo"}`},
 		},
 		{
 			name: "id-less stream cut mid-arguments by length",
