@@ -12,7 +12,7 @@ var reasoningModelPattern = regexp.MustCompile(`(?:^|[-.])(?:o[134]|oss)|gpt-[5-
 
 // nonReasoningModelPattern matches the OpenAI models known not to reason:
 // gpt-3, gpt-4, and the chat snapshots used in ChatGPT.
-var nonReasoningModelPattern = regexp.MustCompile(`gpt-3|gpt-4|chatgpt-|-chat`)
+var nonReasoningModelPattern = regexp.MustCompile(`gpt-3|gpt-4|chatgpt-`)
 
 // isReasoningModel reports whether a Chat Completions model reasons. Chat
 // Completions serves arbitrary OpenAI-compatible models, so only known
