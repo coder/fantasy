@@ -440,6 +440,24 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`tool-call-0:f={"x":1}`},
 		},
 		{
+			name: "spec opener at a new wire index after a complete unindexed call",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
+				chunk(`{"index":1,"type":"function","function":{"name":"f","arguments":""}}`),
+				chunk(`{"index":1,"function":{"arguments":"{\"x\":2}"}}`),
+			},
+			want: []string{`a:f={"x":1}`, `tool-call-1:f={"x":2}`},
+		},
+		{
+			name: "named call reusing the id of a call that lost its wire index to a split",
+			chunks: []string{
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"index":0,"id":"b","type":"function","function":{"name":"f","arguments":"{\"y\":2}"}}`),
+				chunk(`{"index":1,"id":"a","type":"function","function":{"name":"f","arguments":"{\"z\":3}"}}`),
+			},
+			want: []string{`a:f={"x":`, `b:f={"y":2}`, `a:f={"z":3}`},
+		},
+		{
 			name: "id-less stream cut mid-arguments by length",
 			chunks: []string{
 				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
