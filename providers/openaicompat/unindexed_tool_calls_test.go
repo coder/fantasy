@@ -458,6 +458,14 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`a:f={"x":`, `b:f={"y":2}`, `a:f={"z":3}`},
 		},
 		{
+			name: "named same-id call at wire index 1 after an incomplete unindexed call",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"path\":"}}`),
+				chunk(`{"index":1,"id":"a","type":"function","function":{"name":"f","arguments":"{\"path\":\"b\"}"}}`),
+			},
+			want: []string{`a:f={"path":`, `a:f={"path":"b"}`},
+		},
+		{
 			name: "id-less stream cut mid-arguments by length",
 			chunks: []string{
 				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
