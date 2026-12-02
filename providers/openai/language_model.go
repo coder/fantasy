@@ -157,7 +157,9 @@ type streamToolCall struct {
 // each wire index as its key.
 type toolCallKeys struct {
 	byWireIndex map[int64]int64
-	// PROSE: created holds each used key's creation sequence number, so the newest call is found by arrival rather than by key, which out-of-order wire indexes make unreliable; a key is used when it is present here.
+	// created maps each used key to its creation sequence number so recency
+	// follows arrival order even when wire indexes arrive out of order.
+	// Presence in this map marks a key as used.
 	created map[int64]int
 	next    int64
 	latest  int64
@@ -181,10 +183,10 @@ func (k *toolCallKeys) resolve(toolCalls map[int64]streamToolCall, delta openai.
 	return k.newKey(delta)
 }
 
-// PROSE: stale, commit now records the creation sequence number the first time a key is used, replacing the used set.
-// commit records key as used and sets it as latest. For indexed deltas it also
-// binds the wire index to key, rebinding after a split and binding an
-// index-less opener when a later continuation carries an explicit index.
+// commit records key's creation sequence on first use and sets it as latest.
+// For indexed deltas it also binds the wire index to key, rebinding after a
+// split and binding an index-less opener when a later continuation carries an
+// explicit index.
 func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCall, key int64) {
 	if delta.JSON.Index.Valid() {
 		k.byWireIndex[delta.Index] = key
@@ -254,9 +256,9 @@ func (k *toolCallKeys) newKey(delta openai.ChatCompletionChunkChoiceDeltaToolCal
 	return k.next
 }
 
-// PROSE: stale, newestWithID picks the most recently created call with id by creation sequence, not the highest key.
-// latestKeyWithID returns the highest key among calls with id, which is the
-// newest call with that id so follow-up deltas attach to it.
+// newestWithID returns the most recently created call with id by creation
+// sequence so follow-up deltas attach to it even when wire indexes arrive out
+// of order.
 func (k *toolCallKeys) newestWithID(toolCalls map[int64]streamToolCall, id string) (int64, bool) {
 	found := false
 	var newest int64
