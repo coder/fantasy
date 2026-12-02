@@ -147,7 +147,8 @@ type streamToolCall struct {
 	name        string
 	arguments   string
 	hasFinished bool
-	// PROSE: idFromWire is false when id is the tool-call-N fallback, so the fallback never counts as the provider's id when comparing ids for a new call.
+	// idFromWire is false when id is the synthesized tool-call-N fallback,
+	// so the fallback never counts as a provider-sent id.
 	idFromWire bool
 }
 
@@ -200,11 +201,11 @@ func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCal
 	k.latest = key
 }
 
-// PROSE: stale, without an index the latest call is now the candidate even when the delta carries an unmatched id.
 // candidate selects the call delta most likely continues: the call bound to
-// its wire index, else the newest call with its non-empty id, else (for a
-// delta with neither index nor id) the latest call. Indexes and ids only pick
-// the candidate; they never split a call on their own.
+// its wire index, else the newest call with its non-empty id, else (for any
+// delta without an explicit index, even with an unmatched id) the latest call.
+// Indexes and ids only pick the candidate; a nameless delta never splits on an
+// id.
 func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) (int64, bool) {
 	indexed := delta.JSON.Index.Valid()
 	if indexed {
@@ -226,13 +227,13 @@ func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta opena
 	return 0, false
 }
 
-// PROSE: stale, startsNewToolCall has a fourth evidence: a named delta whose non-empty id differs from the candidate's provider-sent id.
 // startsNewToolCall reports whether delta opens a new call instead of
 // continuing current. A new call requires a function name plus one of: a name
 // differing from current's non-empty name (so one tool never receives another
-// tool's arguments); complete JSON arguments on current with non-blank
-// arguments on delta; or an explicit wire index that current is not bound to.
-// Spec continuations carry no function name and always continue.
+// tool's arguments); a non-empty id differing from current's provider-sent id;
+// complete JSON arguments on current with non-blank arguments on delta; or an
+// explicit wire index that current is not bound to. Spec continuations carry
+// no function name and always continue.
 func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
 	if delta.Function.Name == "" {
 		return false
@@ -242,7 +243,9 @@ func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delt
 		return true
 	}
 
-	// PROSE: a named delta with a provider-sent id that differs from the candidate's provider-sent id opens a new call (parallel calls to one tool on index 0, Google's whole-call chunks); nameless deltas never reach this, so fresh-id fragments still continue.
+	// Parallel calls to the same tool on a shared wire index and whole-call
+	// chunks without an index carry a new provider id; nameless deltas return
+	// above so fresh-id fragments still continue the call.
 	if delta.ID != "" && current.idFromWire && delta.ID != current.id {
 		return true
 	}
