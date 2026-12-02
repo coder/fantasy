@@ -28,10 +28,15 @@ func TestReasoningModelDetection(t *testing.T) {
 		{"openai.gpt-oss-120b-1:0", true, true},
 		{"codex-mini-latest", true, true},
 		{"computer-use-preview", true, true},
+		{"openai/computer-use-preview", true, true},
 		{"gpt-5-chat-latest", true, true},
 		{"gpt-5.1-chat", true, true},
 		{"chat-latest", true, true},
 		{"gpt-chat-latest", true, true},
+
+		// Deployment aliases that also carry a non-reasoning marker.
+		{"chatgpt-5", true, false},
+		{"gpt-4o-to-gpt-5", true, false},
 
 		{"chatgpt-4o-latest", false, false},
 		{"gpt-4o", false, false},
@@ -45,6 +50,8 @@ func TestReasoningModelDetection(t *testing.T) {
 		{"gpt-10-turbo", false, true},
 		{"some-custom-model", false, true},
 		{"llama-3.3-70b", false, true},
+		{"ByteDance-Seed/Seed-OSS-36B-Instruct", false, true},
+		{"google/gemini-2.5-computer-use-preview-10-2025", false, true},
 	}
 
 	for _, tt := range tests {
