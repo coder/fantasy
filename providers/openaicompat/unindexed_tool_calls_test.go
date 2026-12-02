@@ -338,11 +338,27 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`a:f={"x":1}`, `a:f={"x":2}`},
 		},
 		{
-			name: "named delta at a new wire index reusing the id of an incomplete unindexed call",
+			name: "named delta at a new wire index reusing the id of an incomplete indexed call",
 			chunks: []string{
-				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}},{"index":1,"id":"a","type":"function","function":{"name":"f","arguments":"{\"y\":2}"}}`),
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}},{"index":1,"id":"a","type":"function","function":{"name":"f","arguments":"{\"y\":2}"}}`),
 			},
 			want: []string{`a:f={"x":`, `a:f={"y":2}`},
+		},
+		{
+			name: "unindexed opener continued by an indexed delta repeating its id and name",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"1}"}}`),
+			},
+			want: []string{`a:f={"x":1}`},
+		},
+		{
+			name: "unindexed opener continued by a nameless id-less indexed delta",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"index":0,"function":{"arguments":"1}"}}`),
+			},
+			want: []string{`a:f={"x":1}`},
 		},
 		{
 			name: "named delta at wire index 0 reusing the id of an unindexed call",
