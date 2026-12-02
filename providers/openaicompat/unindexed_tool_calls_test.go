@@ -49,11 +49,11 @@ type toolCallStream struct {
 	finish  fantasy.FinishReason
 }
 
-// PROSE: stale, collectCalls now tracks each call separately when several calls share an id: deltas go to the newest open call with the id, and ToolInputEnd and ToolCall go to the oldest call still waiting for them.
-// collectCalls asserts the per-id lifecycle (ToolInputStart, deltas,
+// collectCalls asserts the per-call lifecycle (ToolInputStart, deltas,
 // ToolInputEnd, and at most one ToolCall matching the start name and
-// concatenated deltas, allowing "{}" when no deltas streamed) and returns the
-// emitted calls, started ids, and finish reason.
+// concatenated deltas, allowing "{}" when no deltas streamed). When several
+// calls share an id, deltas attach to the newest open call and ToolInputEnd
+// and ToolCall pair with the oldest waiting call.
 func collectCalls(t *testing.T, parts []fantasy.StreamPart) toolCallStream {
 	t.Helper()
 

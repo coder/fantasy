@@ -149,12 +149,12 @@ type streamToolCall struct {
 	hasFinished bool
 }
 
-// PROSE: stale, binding to an unindexed call now requires a nameless delta, and a bound wire index can remap when the id changes.
 // toolCallKeys assigns non-colliding toolCalls map keys to streamed tool-call
-// deltas when a provider omits the index field, which the SDK decodes as 0.
-// Indexed-only streams keep each wire index as its key; an unseen wire index
-// can bind to an existing unindexed call with the same id, and synthetic or
-// remapped calls take keys above every key committed so far.
+// deltas when a provider omits the index field, which the SDK decodes as 0, or
+// reuses a wire index for distinct calls. Indexed-only streams that follow the
+// spec keep each wire index as its key; an unseen wire index can bind to an
+// unbound call with the same id for a nameless delta, and synthetic or remapped
+// calls take keys above every key committed so far.
 type toolCallKeys struct {
 	byWireIndex map[int64]int64
 	// wireBound tracks keys claimed by a wire index, whereas used also
@@ -193,14 +193,16 @@ func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCal
 	k.latest = key
 }
 
-// PROSE: stale, a bound wire index now also starts a new call when the delta has a different non-empty id, and an unseen wire index binds only for nameless deltas.
-// forWireIndex resolves an indexed delta: an already-bound wire index reuses
-// its key; an unseen wire index binds to an unindexed call with the same id,
+// forWireIndex resolves an indexed delta: a bound wire index reuses its key
+// unless the delta carries a different non-empty id; an unseen wire index binds
+// to an unbound call with the same id when the delta has no function name,
 // keeps its own wire index when free, or remaps to k.next on collision.
 func (k *toolCallKeys) forWireIndex(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	index := delta.Index
 	if key, ok := k.byWireIndex[index]; ok {
-		// PROSE: a different non-empty id at a bound wire index is a new call (Ollama and LiteLLM reuse index 0); spec streams send the id once or repeat it, so they never take this branch.
+		// Ollama and LiteLLM reuse wire index 0 for distinct parallel calls;
+		// spec-compliant streams send the id once or repeat it, so they never
+		// take this branch.
 		if delta.ID != "" && delta.ID != toolCalls[key].id {
 			return k.next
 		}
@@ -217,7 +219,9 @@ func (k *toolCallKeys) forWireIndex(toolCalls map[int64]streamToolCall, delta op
 	return index
 }
 
-// PROSE: unboundContinuation binds an unseen wire index to an unindexed call with the delta's id only when the delta has no name; a named delta is a new call, so a duplicate id stays visible to callers.
+// unboundContinuation matches a nameless indexed delta to the newest unbound
+// call with the same id. A named delta starts a new call instead so duplicate
+// ids remain visible to consumers.
 func (k *toolCallKeys) unboundContinuation(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) (int64, bool) {
 	if delta.ID == "" || delta.Function.Name != "" {
 		return 0, false
@@ -229,11 +233,11 @@ func (k *toolCallKeys) unboundContinuation(toolCalls map[int64]streamToolCall, d
 	return key, true
 }
 
-// PROSE: stale, an id match no longer always continues: a named delta after complete arguments starts a duplicate-id call; the newest matching call is used.
-// forUnindexed matches an unindexed delta with an id against any existing call
-// (indexed or not), and matches an id-less delta against k.latest. New calls
-// take k.next so they do not collide with existing keys and sort in creation
-// order.
+// forUnindexed matches an unindexed delta with an id against the newest call
+// with that id (indexed or not), starting a new call on a duplicate id once the
+// matched call's arguments are complete JSON and the delta carries a name; an
+// id-less delta matches k.latest. New calls take k.next so they never collide
+// and sort in creation order.
 func (k *toolCallKeys) forUnindexed(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	if delta.ID != "" {
 		key, ok := latestKeyWithID(toolCalls, delta.ID)
@@ -250,7 +254,8 @@ func (k *toolCallKeys) forUnindexed(toolCalls map[int64]streamToolCall, delta op
 	return k.latest
 }
 
-// PROSE: latestKeyWithID returns the highest key among calls with id, which is the newest such call, so deltas for a duplicate id continue the newest call.
+// latestKeyWithID returns the highest key among calls with id, which is the
+// newest call with that id so follow-up deltas attach to it.
 func latestKeyWithID(toolCalls map[int64]streamToolCall, id string) (int64, bool) {
 	found := false
 	var latest int64
@@ -263,7 +268,10 @@ func latestKeyWithID(toolCalls map[int64]streamToolCall, id string) (int64, bool
 	return latest, found
 }
 
-// PROSE: startsDuplicateToolCall reports whether a named delta reuses the id of a call whose arguments are already complete JSON; that is a second call with the same id, kept separate so callers see the duplicate. Name-repeating fragments before the arguments complete still continue the call.
+// startsDuplicateToolCall reports whether a named delta reuses the id of a call
+// whose arguments are already complete JSON, keeping the second call separate
+// so consumers see the duplicate id while name-repeating partial fragments
+// still continue the first call.
 func startsDuplicateToolCall(existing streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
 	return delta.Function.Name != "" && json.Valid([]byte(existing.arguments))
 }
