@@ -6,9 +6,9 @@ import (
 )
 
 // reasoningModelPattern matches the model families known to reason: the
-// o-series, gpt-oss, codex, computer-use, and gpt-5 onward. The generation
-// stays on a single digit so Azure's gpt-35-turbo is not caught.
-var reasoningModelPattern = regexp.MustCompile(`(?:^|[-.])(?:o[134]|oss)|gpt-[5-9]|codex-|computer-use`)
+// o-series, gpt-oss, chat-latest, codex, computer-use, and gpt-5 onward. The
+// generation stays on a single digit so Azure's gpt-35-turbo is not caught.
+var reasoningModelPattern = regexp.MustCompile(`(?:^|[-.])(?:o[134]|oss|chat-latest)|gpt-[5-9]|codex-|computer-use`)
 
 // nonReasoningModelPattern matches the OpenAI models known not to reason:
 // gpt-3, gpt-4, and the chat snapshots used in ChatGPT.

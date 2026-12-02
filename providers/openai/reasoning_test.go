@@ -30,6 +30,8 @@ func TestReasoningModelDetection(t *testing.T) {
 		{"computer-use-preview", true, true},
 		{"gpt-5-chat-latest", true, true},
 		{"gpt-5.1-chat", true, true},
+		{"chat-latest", true, true},
+		{"gpt-chat-latest", true, true},
 
 		{"chatgpt-4o-latest", false, false},
 		{"gpt-4o", false, false},
