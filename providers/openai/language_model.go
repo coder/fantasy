@@ -231,6 +231,7 @@ func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta opena
 	return 0, false
 }
 
+// PROSE: stale, the index evidence is now: the candidate's index (its bound index, or 0 when never bound) differs from the delta's, or the candidate was never bound and has complete JSON arguments.
 // startsNewToolCall reports whether delta opens a new call instead of
 // continuing current. A new call requires a function name plus one of: a name
 // differing from current's non-empty name (so one tool never receives another
@@ -262,6 +263,7 @@ func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delt
 	if !delta.JSON.Index.Valid() {
 		return false
 	}
+	// PROSE: stale, a never-bound candidate now counts as being at wire index 0 (how the SDK decodes a missing index), so it is continued only by an index 0 delta while its arguments are incomplete; a delta at any other index splits.
 	// Continue only a never-bound candidate with incomplete arguments (which
 	// gets its index bound in commit); split if current was ever bound to
 	// another index or already has complete JSON arguments.
@@ -269,7 +271,10 @@ func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delt
 	if ok && bound == key {
 		return false
 	}
-	return k.everBound[key] || json.Valid([]byte(current.arguments))
+	if k.everBound[key] || delta.Index != 0 {
+		return true
+	}
+	return json.Valid([]byte(current.arguments))
 }
 
 // newKey keeps an unused wire index as its key so indexed spec streams keep
