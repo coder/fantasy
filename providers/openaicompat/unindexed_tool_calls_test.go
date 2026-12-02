@@ -282,12 +282,20 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`tool-call-0:f={"x":1} `},
 		},
 		{
-			name: "different names without ids, first with empty arguments, merge",
+			name: "different names without ids, first with empty arguments",
 			chunks: []string{
 				chunk(`{"type":"function","function":{"name":"f","arguments":""}}`),
 				chunk(`{"type":"function","function":{"name":"g","arguments":"{\"y\":2}"}}`),
 			},
-			want: []string{`tool-call-0:f={"y":2}`},
+			want: []string{`tool-call-0:f={}`, `tool-call-1:g={"y":2}`},
+		},
+		{
+			name: "different named call on a bound wire index before the first call completes",
+			chunks: []string{
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"index":0,"id":"b","type":"function","function":{"name":"g","arguments":"{\"y\":2}"}}`),
+			},
+			want: []string{`a:f={"x":`, `b:g={"y":2}`},
 		},
 		{
 			name: "leading empty id-less delta",

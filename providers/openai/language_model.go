@@ -211,10 +211,14 @@ func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta opena
 	return 0, false
 }
 
-// PROSE: startsNewToolCall requires a function name plus either complete JSON on the candidate and non-blank arguments on the delta, or an explicit index the candidate is not bound to (a named call at a new index that reuses an id, as in chatd's duplicate-id check). Spec continuations carry no name, so they always continue.
+// PROSE: startsNewToolCall requires a function name plus one of: (a) complete JSON on the candidate and non-blank arguments on the delta; (b) an explicit index the candidate is not bound to (a named call at a new index that reuses an id, as in chatd's duplicate-id check); (c) a name that differs from the candidate's non-empty name, so one tool never runs with another tool's arguments. Spec continuations carry no name, so they always continue.
 func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
 	if delta.Function.Name == "" {
 		return false
+	}
+
+	if current.name != "" && delta.Function.Name != current.name {
+		return true
 	}
 
 	if json.Valid([]byte(current.arguments)) && strings.TrimSpace(delta.Function.Arguments) != "" {
