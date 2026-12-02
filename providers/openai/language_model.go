@@ -201,6 +201,7 @@ func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCal
 	k.latest = key
 }
 
+// PROSE: stale (CRF-54), the candidate rule now also picks the latest call for an indexed delta when no wire index is bound to that call, and "indexes and ids only pick the candidate" is wrong: startsNewToolCall splits named deltas on a new provider id or a different bound index; only nameless deltas never split.
 // candidate selects the call delta most likely continues: the call bound to
 // its wire index, else the newest call with its non-empty id, else (for any
 // delta without an explicit index, even with an unmatched id) the latest call.
@@ -220,13 +221,24 @@ func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta opena
 		}
 	}
 
-	if !indexed {
+	if !indexed || !k.boundToWireIndex(k.latest) {
 		_, ok := toolCalls[k.latest]
 		return k.latest, ok
 	}
 	return 0, false
 }
 
+// PROSE: boundToWireIndex reports whether any wire index maps to key; a call opened without an index stays unbound until an indexed continuation binds it.
+func (k *toolCallKeys) boundToWireIndex(key int64) bool {
+	for _, bound := range k.byWireIndex {
+		if bound == key {
+			return true
+		}
+	}
+	return false
+}
+
+// PROSE: stale, the last evidence is now an explicit wire index while current is bound to a different wire index; an unbound current is continued.
 // startsNewToolCall reports whether delta opens a new call instead of
 // continuing current. A new call requires a function name plus one of: a name
 // differing from current's non-empty name (so one tool never receives another
@@ -257,8 +269,9 @@ func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delt
 	if !delta.JSON.Index.Valid() {
 		return false
 	}
+	// PROSE: an indexed delta splits only from a candidate bound to a different wire index; an unbound candidate (opened without an index) is continued and its index gets bound in commit.
 	bound, ok := k.byWireIndex[delta.Index]
-	return !ok || bound != key
+	return (!ok || bound != key) && k.boundToWireIndex(key)
 }
 
 // newKey keeps an unused wire index as its key so indexed spec streams keep
