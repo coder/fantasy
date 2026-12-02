@@ -164,7 +164,8 @@ type toolCallKeys struct {
 	// follows arrival order even when wire indexes arrive out of order.
 	// Presence in this map marks a key as used.
 	created map[int64]int
-	// PROSE: everBound holds keys a wire index has bound at any point, so a call that lost its index to a split still counts as bound and does not absorb a later named call.
+	// everBound tracks keys bound to a wire index at any point, so a call
+	// that lost its wire index to a split still counts as bound.
 	everBound map[int64]bool
 	next      int64
 	latest    int64
@@ -205,11 +206,10 @@ func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCal
 	k.latest = key
 }
 
-// PROSE: stale, "not bound to any wire index" now means never bound (everBound), not currently bound.
 // candidate selects the call delta most likely continues: the call bound to
 // its wire index, else the newest call with its non-empty id, else the latest
-// call when delta has no explicit index or the latest call is not bound to any
-// wire index. Only nameless deltas never split from their candidate.
+// call when delta has no explicit index or the latest call was never bound to
+// a wire index. Only nameless deltas never split from their candidate.
 func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) (int64, bool) {
 	indexed := delta.JSON.Index.Valid()
 	if indexed {
@@ -231,15 +231,14 @@ func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta opena
 	return 0, false
 }
 
-// PROSE: stale, the last evidence is now an explicit wire index while current was ever bound to a different wire index, or current is unbound with complete JSON arguments.
 // startsNewToolCall reports whether delta opens a new call instead of
 // continuing current. A new call requires a function name plus one of: a name
 // differing from current's non-empty name (so one tool never receives another
 // tool's arguments); a non-empty id differing from current's provider-sent id;
 // complete JSON arguments on current with non-blank arguments on delta; or an
-// explicit wire index while current is bound to a different wire index (an
-// unbound current is continued and bound in commit). Spec continuations carry
-// no function name and always continue.
+// explicit wire index that current is not bound to when current was ever bound
+// to a wire index or already has complete JSON arguments. Spec continuations
+// carry no function name and always continue.
 func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
 	if delta.Function.Name == "" {
 		return false
@@ -263,10 +262,9 @@ func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delt
 	if !delta.JSON.Index.Valid() {
 		return false
 	}
-	// PROSE: stale, an unbound candidate is now split when its arguments are already complete JSON (a finished index-less call followed by a spec opener at a new index); only an unfinished unbound candidate is continued. "Bound" means bound at any point (everBound).
-	// Split only when current is already bound to a different wire index; an
-	// unbound candidate (opened without an index) is continued and bound in
-	// commit.
+	// Continue only a never-bound candidate with incomplete arguments (which
+	// gets its index bound in commit); split if current was ever bound to
+	// another index or already has complete JSON arguments.
 	bound, ok := k.byWireIndex[delta.Index]
 	if ok && bound == key {
 		return false
