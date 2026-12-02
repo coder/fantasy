@@ -149,13 +149,12 @@ type streamToolCall struct {
 	hasFinished bool
 }
 
-// PROSE: stale, every delta now goes through one decision: pick a candidate call by bound wire index, then id, then latest call; continue it unless the delta shows evidence of a new call. Indexed-only spec streams still keep each wire index as its key.
 // toolCallKeys assigns non-colliding toolCalls map keys to streamed tool-call
 // deltas when a provider omits the index field, which the SDK decodes as 0, or
-// reuses a wire index for distinct calls. Indexed-only streams that follow the
-// spec keep each wire index as its key; an unseen wire index can bind to an
-// unbound call with the same id for a nameless delta, and synthetic or remapped
-// calls take keys above every key committed so far.
+// reuses a wire index across calls. Every delta resolves through one rule:
+// pick a candidate call by bound wire index, id, or latest call, and continue
+// it unless the delta opens a new call. Spec-compliant indexed streams keep
+// each wire index as its key.
 type toolCallKeys struct {
 	byWireIndex map[int64]int64
 	used        map[int64]bool
@@ -181,7 +180,9 @@ func (k *toolCallKeys) resolve(toolCalls map[int64]streamToolCall, delta openai.
 	return k.newKey(delta)
 }
 
-// PROSE: commit records key as used and makes it the latest call; an indexed delta also binds its wire index to key, which rebinds the index after a split and binds an index-less opener to the index of its continuation.
+// commit records key as used and sets it as latest. For indexed deltas it also
+// binds the wire index to key, rebinding after a split and binding an
+// index-less opener when a later continuation carries an explicit index.
 func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCall, key int64) {
 	if delta.JSON.Index.Valid() {
 		k.byWireIndex[delta.Index] = key
@@ -191,7 +192,10 @@ func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCal
 	k.latest = key
 }
 
-// PROSE: candidate picks the call a delta most likely belongs to: the call bound to its wire index, else the newest call with its id, else (no index and no id) the latest call. Ids and indexes only choose the candidate; they never split a call on their own.
+// candidate selects the call delta most likely continues: the call bound to
+// its wire index, else the newest call with its non-empty id, else (for a
+// delta with neither index nor id) the latest call. Indexes and ids only pick
+// the candidate; they never split a call on their own.
 func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) (int64, bool) {
 	indexed := delta.JSON.Index.Valid()
 	if indexed {
@@ -211,7 +215,12 @@ func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta opena
 	return 0, false
 }
 
-// PROSE: startsNewToolCall requires a function name plus one of: (a) complete JSON on the candidate and non-blank arguments on the delta; (b) an explicit index the candidate is not bound to (a named call at a new index that reuses an id, as in chatd's duplicate-id check); (c) a name that differs from the candidate's non-empty name, so one tool never runs with another tool's arguments. Spec continuations carry no name, so they always continue.
+// startsNewToolCall reports whether delta opens a new call instead of
+// continuing current. A new call requires a function name plus one of: a name
+// differing from current's non-empty name (so one tool never receives another
+// tool's arguments); complete JSON arguments on current with non-blank
+// arguments on delta; or an explicit wire index that current is not bound to.
+// Spec continuations carry no function name and always continue.
 func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
 	if delta.Function.Name == "" {
 		return false
@@ -232,7 +241,8 @@ func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delt
 	return !ok || bound != key
 }
 
-// PROSE: newKey keeps the wire index as the key when it is free, so spec streams key by wire index; otherwise it takes the next key above every key used so far.
+// newKey keeps an unused wire index as its key so indexed spec streams keep
+// wire-index keys, and falls back to k.next above every key committed so far.
 func (k *toolCallKeys) newKey(delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	if delta.JSON.Index.Valid() && !k.used[delta.Index] {
 		return delta.Index
