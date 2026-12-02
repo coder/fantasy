@@ -292,6 +292,31 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`a:f={"x":1}`, `b:g={"y":2}`, `c:h={"z":3}`},
 		},
 		{
+			name: "unindexed opener continued by indexed deltas with the same id",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"index":0,"id":"a","function":{"arguments":"1"}}`),
+				chunk(`{"index":0,"function":{"arguments":"}"}}`),
+			},
+			want: []string{`a:f={"x":1}`},
+		},
+		{
+			name: "unindexed delta continues the indexed call with its id",
+			chunks: []string{
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":""}}`),
+				chunk(`{"id":"a","function":{"arguments":"{\"x\":1}"}}`),
+			},
+			want: []string{`a:f={"x":1}`},
+		},
+		{
+			name: "same name with empty arguments after complete arguments, no id",
+			chunks: []string{
+				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
+				chunk(`{"type":"function","function":{"name":"f","arguments":""}}`),
+			},
+			want: []string{`tool-call-0:f={"x":1}`},
+		},
+		{
 			name: "id-less stream cut mid-arguments by length",
 			chunks: []string{
 				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
