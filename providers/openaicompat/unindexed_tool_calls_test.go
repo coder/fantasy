@@ -49,6 +49,7 @@ type toolCallStream struct {
 	finish  fantasy.FinishReason
 }
 
+// PROSE: stale, collectCalls now tracks each call separately when several calls share an id: deltas go to the newest open call with the id, and ToolInputEnd and ToolCall go to the oldest call still waiting for them.
 // collectCalls asserts the per-id lifecycle (ToolInputStart, deltas,
 // ToolInputEnd, and at most one ToolCall matching the start name and
 // concatenated deltas, allowing "{}" when no deltas streamed) and returns the
@@ -64,7 +65,25 @@ func collectCalls(t *testing.T, parts []fantasy.StreamPart) toolCallStream {
 	}
 
 	var out toolCallStream
-	seen := map[string]*progress{}
+	seen := map[string][]*progress{}
+
+	newestOpen := func(id string) *progress {
+		calls := seen[id]
+		for i := len(calls) - 1; i >= 0; i-- {
+			if !calls[i].ended {
+				return calls[i]
+			}
+		}
+		return nil
+	}
+	oldest := func(id string, waiting func(*progress) bool) *progress {
+		for _, c := range seen[id] {
+			if waiting(c) {
+				return c
+			}
+		}
+		return nil
+	}
 
 	for _, p := range parts {
 		switch p.Type {
@@ -72,27 +91,23 @@ func collectCalls(t *testing.T, parts []fantasy.StreamPart) toolCallStream {
 			t.Fatalf("stream error: %v", p.Error)
 
 		case fantasy.StreamPartTypeToolInputStart:
-			require.NotContains(t, seen, p.ID, "second ToolInputStart for %s", p.ID)
-			seen[p.ID] = &progress{name: p.ToolCallName}
+			seen[p.ID] = append(seen[p.ID], &progress{name: p.ToolCallName})
 			out.started = append(out.started, p.ID)
 
 		case fantasy.StreamPartTypeToolInputDelta:
-			c := seen[p.ID]
-			require.NotNil(t, c, "ToolInputDelta before ToolInputStart for %s", p.ID)
-			require.False(t, c.ended, "ToolInputDelta after ToolInputEnd for %s", p.ID)
+			c := newestOpen(p.ID)
+			require.NotNil(t, c, "ToolInputDelta without an open ToolInputStart for %s", p.ID)
 			c.deltas += p.Delta
 
 		case fantasy.StreamPartTypeToolInputEnd:
-			c := seen[p.ID]
-			require.NotNil(t, c, "ToolInputEnd before ToolInputStart for %s", p.ID)
-			require.False(t, c.ended, "second ToolInputEnd for %s", p.ID)
+			c := oldest(p.ID, func(c *progress) bool { return !c.ended })
+			require.NotNil(t, c, "ToolInputEnd without an open ToolInputStart for %s", p.ID)
 			c.ended = true
 
 		case fantasy.StreamPartTypeToolCall:
-			c := seen[p.ID]
-			require.NotNil(t, c, "ToolCall before ToolInputStart for %s", p.ID)
+			c := oldest(p.ID, func(c *progress) bool { return !c.called })
+			require.NotNil(t, c, "ToolCall without a ToolInputStart for %s", p.ID)
 			require.True(t, c.ended, "ToolCall before ToolInputEnd for %s", p.ID)
-			require.False(t, c.called, "second ToolCall for %s", p.ID)
 			c.called = true
 
 			require.Equal(t, c.name, p.ToolCallName, "ToolCall name differs from ToolInputStart for %s", p.ID)
@@ -106,8 +121,10 @@ func collectCalls(t *testing.T, parts []fantasy.StreamPart) toolCallStream {
 		}
 	}
 
-	for id, c := range seen {
-		require.True(t, c.ended, "no ToolInputEnd for %s", id)
+	for id, calls := range seen {
+		for _, c := range calls {
+			require.True(t, c.ended, "no ToolInputEnd for %s", id)
+		}
 	}
 	return out
 }
@@ -315,6 +332,38 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 				chunk(`{"type":"function","function":{"name":"f","arguments":""}}`),
 			},
 			want: []string{`tool-call-0:f={"x":1}`},
+		},
+		{
+			name: "named delta reusing the id of a complete unindexed call",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":2}"}}`),
+			},
+			want: []string{`a:f={"x":1}`, `a:f={"x":2}`},
+		},
+		{
+			name: "named delta at a new wire index reusing the id of an incomplete unindexed call",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}},{"index":1,"id":"a","type":"function","function":{"name":"f","arguments":"{\"y\":2}"}}`),
+			},
+			want: []string{`a:f={"x":`, `a:f={"y":2}`},
+		},
+		{
+			name: "named delta at wire index 0 reusing the id of an unindexed call",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{}"}}`),
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"y\":2}"}}`),
+			},
+			want: []string{`a:f={}`, `a:f={"y":2}`},
+		},
+		{
+			name: "different id at a bound wire index",
+			chunks: []string{
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
+				chunk(`{"index":0,"id":"b","type":"function","function":{"name":"g","arguments":"{\"y\":"}}`),
+				chunk(`{"index":0,"function":{"arguments":"2}"}}`),
+			},
+			want: []string{`a:f={"x":1}`, `b:g={"y":2}`},
 		},
 		{
 			name: "id-less stream cut mid-arguments by length",
