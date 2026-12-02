@@ -147,6 +147,8 @@ type streamToolCall struct {
 	name        string
 	arguments   string
 	hasFinished bool
+	// PROSE: idFromWire is false when id is the tool-call-N fallback, so the fallback never counts as the provider's id when comparing ids for a new call.
+	idFromWire bool
 }
 
 // toolCallKeys assigns non-colliding toolCalls map keys to streamed tool-call
@@ -198,6 +200,7 @@ func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCal
 	k.latest = key
 }
 
+// PROSE: stale, without an index the latest call is now the candidate even when the delta carries an unmatched id.
 // candidate selects the call delta most likely continues: the call bound to
 // its wire index, else the newest call with its non-empty id, else (for a
 // delta with neither index nor id) the latest call. Indexes and ids only pick
@@ -211,7 +214,9 @@ func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta opena
 	}
 
 	if delta.ID != "" {
-		return k.newestWithID(toolCalls, delta.ID)
+		if key, ok := k.newestWithID(toolCalls, delta.ID); ok {
+			return key, true
+		}
 	}
 
 	if !indexed {
@@ -221,6 +226,7 @@ func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta opena
 	return 0, false
 }
 
+// PROSE: stale, startsNewToolCall has a fourth evidence: a named delta whose non-empty id differs from the candidate's provider-sent id.
 // startsNewToolCall reports whether delta opens a new call instead of
 // continuing current. A new call requires a function name plus one of: a name
 // differing from current's non-empty name (so one tool never receives another
@@ -233,6 +239,11 @@ func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delt
 	}
 
 	if current.name != "" && delta.Function.Name != current.name {
+		return true
+	}
+
+	// PROSE: a named delta with a provider-sent id that differs from the candidate's provider-sent id opens a new call (parallel calls to one tool on index 0, Google's whole-call chunks); nameless deltas never reach this, so fresh-id fragments still continue.
+	if delta.ID != "" && current.idFromWire && delta.ID != current.id {
 		return true
 	}
 
@@ -705,6 +716,7 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 								continue
 							}
 							toolCallDelta.Type = cmp.Or(toolCallDelta.Type, "function")
+							idFromWire := toolCallDelta.ID != ""
 							toolCallDelta.ID = cmp.Or(toolCallDelta.ID, fmt.Sprintf("tool-call-%d", key))
 
 							if toolCallDelta.Type != "function" {
@@ -723,9 +735,10 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 								return
 							}
 							toolCalls[key] = streamToolCall{
-								id:        toolCallDelta.ID,
-								name:      toolCallDelta.Function.Name,
-								arguments: toolCallDelta.Function.Arguments,
+								id:         toolCallDelta.ID,
+								name:       toolCallDelta.Function.Name,
+								arguments:  toolCallDelta.Function.Arguments,
+								idFromWire: idFromWire,
 							}
 							callKeys.commit(toolCallDelta, key)
 
