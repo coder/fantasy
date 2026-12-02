@@ -149,7 +149,9 @@ type streamToolCall struct {
 	hasFinished bool
 }
 
-// PROSE: unindexedToolCallKey picks the toolCalls key for a delta without an index (Gemini sends each parallel call whole, unindexed, and the SDK decodes the index as 0); explain when a delta starts a new call versus continues the latest one.
+// unindexedToolCallKey assigns a toolCalls key to a delta whose JSON omitted
+// the index field, which the SDK otherwise decodes as 0. Keeping keys
+// monotonically increasing keeps calls in arrival order when finalized.
 func unindexedToolCallKey(toolCalls map[int64]streamToolCall, latest int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	if latest < 0 {
 		return nextToolCallKey(toolCalls)
@@ -161,7 +163,6 @@ func unindexedToolCallKey(toolCalls map[int64]streamToolCall, latest int64, delt
 	return latest
 }
 
-// PROSE: nextToolCallKey returns the key after every existing call so the first unindexed call never collides with an indexed one.
 func nextToolCallKey(toolCalls map[int64]streamToolCall) int64 {
 	next := int64(0)
 	for idx := range toolCalls {
@@ -170,7 +171,10 @@ func nextToolCallKey(toolCalls map[int64]streamToolCall) int64 {
 	return next
 }
 
-// PROSE: startsNewToolCall reports whether delta opens a new call: a different id, or a name without an id once current's arguments are complete JSON; anything else is a fragment of current.
+// startsNewToolCall reports whether an unindexed delta opens a new tool call:
+// a new id always starts one, and a name without an id starts one only once
+// the current call's arguments parse as complete JSON so repeated names on
+// partial fragments still attach to the current call.
 func startsNewToolCall(current streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
 	switch {
 	case delta.ID != "":
@@ -507,7 +511,6 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 	stream := o.client.Chat.Completions.NewStreaming(ctx, *params, capture.requestOptions(o.headerFunc, append(callUARequestOptions(call), callHeadersRequestOptions(call)...))...)
 	isActiveText := false
 	toolCalls := make(map[int64]streamToolCall)
-	// PROSE: latestUnindexed is the toolCalls key of the latest call created from a delta without an index; -1 until the first one.
 	latestUnindexed := int64(-1)
 
 	providerMetadata := fantasy.ProviderMetadata{

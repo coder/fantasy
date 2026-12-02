@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// PROSE: serveRawSSE answers every request with body verbatim as an SSE stream.
 func serveRawSSE(t *testing.T, body string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -41,7 +40,6 @@ type streamedCall struct {
 	deltas string
 }
 
-// PROSE: collectCalls returns the emitted tool calls in order with their concatenated input deltas, and the finish reason; it fails on stream errors and on a ToolInputStart count that differs from the ToolCall count.
 func collectCalls(t *testing.T, parts []fantasy.StreamPart) ([]streamedCall, fantasy.FinishReason) {
 	t.Helper()
 
@@ -77,7 +75,9 @@ func collectCalls(t *testing.T, parts []fantasy.StreamPart) ([]streamedCall, fan
 func TestStream_GeminiParallelToolCallsWithoutIndex(t *testing.T) {
 	t.Parallel()
 
-	// PROSE: the testdata is a live capture of Google's OpenAI-compatible endpoint through the Coder AI gateway; each parallel call arrives whole in its own chunk with no index.
+	// Fixture models a stream where each parallel tool call arrives whole in
+	// its own chunk with a unique id, no index field, and a trailing "stop"
+	// finish reason.
 	capture, err := os.ReadFile("testdata/gemini_parallel_unindexed.sse")
 	require.NoError(t, err)
 
@@ -96,7 +96,6 @@ func TestStream_GeminiParallelToolCallsWithoutIndex(t *testing.T) {
 		require.Equal(t, w.input, calls[i].deltas, "streamed input deltas must match the final input")
 	}
 
-	// PROSE: Google reports "stop" on tool-call turns and the provider keeps that reason.
 	require.Equal(t, fantasy.FinishReasonStop, finish)
 }
 
