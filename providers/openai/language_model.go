@@ -150,10 +150,13 @@ type streamToolCall struct {
 	hasFinished bool
 }
 
-// PROSE: index-less calls take keys from math.MinInt64 upward, a range no wire index uses, so they never collide with indexed calls and finalize first, in arrival order.
+// firstUnindexedToolCallKey starts index-less call keys at math.MinInt64 so
+// they never collide with wire indexes and sort before them in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
-// PROSE: unindexedToolCallKey returns the key for a delta without an index (Google's OpenAI-compatible endpoint omits it): a non-empty id that differs from the latest index-less call's id starts a new call; anything else continues the latest one. latest is reused until a call is stored there, so a skipped empty delta allocates nothing.
+// unindexedToolCallKey returns the toolCalls key for a delta without an index,
+// which the SDK decodes as 0. A new non-empty id starts a new call; anything
+// else continues latest, which stays reusable until a call is stored there.
 func unindexedToolCallKey(toolCalls map[int64]streamToolCall, latest int64, id string) int64 {
 	current, ok := toolCalls[latest]
 	if !ok {
@@ -582,7 +585,7 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 							latestUnindexedKey = unindexedToolCallKey(toolCalls, latestUnindexedKey, toolCallDelta.ID)
 							toolCallDelta.Index = latestUnindexedKey
 
-							// PROSE: the tool-call-N fallback numbers index-less calls from 0 instead of using the huge negative key.
+							// Number index-less fallback IDs from 0 instead of the negative map key.
 							fallbackID := fmt.Sprintf("tool-call-%d", latestUnindexedKey-firstUnindexedToolCallKey)
 							toolCallDelta.ID = cmp.Or(toolCallDelta.ID, fallbackID)
 						}
@@ -727,10 +730,10 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 				return
 			}
 
-			// PROSE: stale, keys are wire indexes for indexed calls and a separate range below them for index-less calls, so "index order" means index-less calls in arrival order, then indexed calls by wire index.
-			// Finalize tool calls in index order after the stream completes.
-			// When truncated, skip ToolCall parts to prevent agents from
-			// dispatching calls with incomplete arguments.
+			// Finalize tool calls in key order (index-less calls in arrival
+			// order, then indexed calls by wire index). When truncated,
+			// skip ToolCall parts to prevent agents from dispatching calls
+			// with incomplete arguments.
 			indices := make([]int64, 0, len(toolCalls))
 			for idx := range toolCalls {
 				indices = append(indices, idx)
