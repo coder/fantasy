@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"net/http"
 	"reflect"
 	"slices"
@@ -147,158 +148,22 @@ type streamToolCall struct {
 	name        string
 	arguments   string
 	hasFinished bool
-	// idFromWire is false when id is the synthesized tool-call-N fallback,
-	// so the fallback never counts as a provider-sent id.
-	idFromWire bool
 }
 
-// toolCallKeys assigns non-colliding toolCalls map keys to streamed tool-call
-// deltas when a provider omits the index field, which the SDK decodes as 0, or
-// reuses a wire index across calls. Every delta resolves through one rule:
-// pick a candidate call by bound wire index, id, or latest call, and continue
-// it unless the delta opens a new call. Spec-compliant indexed streams keep
-// each wire index as its key.
-type toolCallKeys struct {
-	byWireIndex map[int64]int64
-	// created maps each used key to its creation sequence number so recency
-	// follows arrival order even when wire indexes arrive out of order.
-	// Presence in this map marks a key as used.
-	created map[int64]int
-	// everBound tracks keys bound to a wire index at any point, so a call
-	// that lost its wire index to a split still counts as bound.
-	everBound map[int64]bool
-	next      int64
-	latest    int64
-}
+// PROSE: index-less calls take keys from math.MinInt64 upward, a range no wire index uses, so they never collide with indexed calls and finalize first, in arrival order.
+const firstUnindexedToolCallKey int64 = math.MinInt64
 
-func newToolCallKeys() *toolCallKeys {
-	return &toolCallKeys{
-		byWireIndex: make(map[int64]int64),
-		created:     make(map[int64]int),
-		everBound:   make(map[int64]bool),
-		latest:      -1,
-	}
-}
-
-// resolve returns the toolCalls key for delta without recording it, leaving
-// key allocation and latest unchanged until commit runs.
-func (k *toolCallKeys) resolve(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
-	key, ok := k.candidate(toolCalls, delta)
-	if ok && !k.startsNewToolCall(toolCalls[key], key, delta) {
-		return key
-	}
-	return k.newKey(delta)
-}
-
-// commit records key's creation sequence on first use and sets it as latest.
-// For indexed deltas it also binds the wire index to key, rebinding after a
-// split and binding an index-less opener when a later continuation carries an
-// explicit index.
-func (k *toolCallKeys) commit(delta openai.ChatCompletionChunkChoiceDeltaToolCall, key int64) {
-	if delta.JSON.Index.Valid() {
-		k.byWireIndex[delta.Index] = key
-		k.everBound[key] = true
-	}
-	if _, ok := k.created[key]; !ok {
-		k.created[key] = len(k.created)
-	}
-	k.next = max(k.next, key+1)
-	k.latest = key
-}
-
-// candidate selects the call delta most likely continues: the call bound to
-// its wire index, else the newest call with its non-empty id, else the latest
-// call when delta has no explicit index or the latest call was never bound to
-// a wire index. Only nameless deltas never split from their candidate.
-func (k *toolCallKeys) candidate(toolCalls map[int64]streamToolCall, delta openai.ChatCompletionChunkChoiceDeltaToolCall) (int64, bool) {
-	indexed := delta.JSON.Index.Valid()
-	if indexed {
-		if key, ok := k.byWireIndex[delta.Index]; ok {
-			return key, true
-		}
+// PROSE: unindexedToolCallKey returns the key for a delta without an index (Google's OpenAI-compatible endpoint omits it): a non-empty id that differs from the latest index-less call's id starts a new call; anything else continues the latest one. latest is reused until a call is stored there, so a skipped empty delta allocates nothing.
+func unindexedToolCallKey(toolCalls map[int64]streamToolCall, latest int64, id string) int64 {
+	current, ok := toolCalls[latest]
+	if !ok {
+		return latest
 	}
 
-	if delta.ID != "" {
-		if key, ok := k.newestWithID(toolCalls, delta.ID); ok {
-			return key, true
-		}
+	if id != "" && id != current.id {
+		return latest + 1
 	}
-
-	if !indexed || !k.everBound[k.latest] {
-		_, ok := toolCalls[k.latest]
-		return k.latest, ok
-	}
-	return 0, false
-}
-
-// startsNewToolCall reports whether delta opens a new call instead of
-// continuing current. A new call requires a function name plus one of: a name
-// differing from current's non-empty name (so one tool never receives another
-// tool's arguments); a non-empty id differing from current's provider-sent id;
-// complete JSON arguments on current with non-blank arguments on delta; or an
-// explicit wire index that differs from current's index (its bound wire index,
-// or 0 when never bound), or a never-bound current whose arguments already
-// parse as complete JSON. Spec continuations carry no function name and always
-// continue.
-func (k *toolCallKeys) startsNewToolCall(current streamToolCall, key int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) bool {
-	if delta.Function.Name == "" {
-		return false
-	}
-
-	if current.name != "" && delta.Function.Name != current.name {
-		return true
-	}
-
-	// Parallel calls to the same tool on a shared wire index and whole-call
-	// chunks without an index carry a new provider id; nameless deltas return
-	// above so fresh-id fragments still continue the call.
-	if delta.ID != "" && current.idFromWire && delta.ID != current.id {
-		return true
-	}
-
-	if json.Valid([]byte(current.arguments)) && strings.TrimSpace(delta.Function.Arguments) != "" {
-		return true
-	}
-
-	if !delta.JSON.Index.Valid() {
-		return false
-	}
-	// A never-bound candidate counts as sitting at wire index 0 (how the SDK
-	// decodes an absent index), so only an index 0 delta continues it while its
-	// arguments are incomplete; any other index or a complete or ever-bound
-	// candidate splits.
-	bound, ok := k.byWireIndex[delta.Index]
-	if ok && bound == key {
-		return false
-	}
-	if k.everBound[key] || delta.Index != 0 {
-		return true
-	}
-	return json.Valid([]byte(current.arguments))
-}
-
-// newKey keeps an unused wire index as its key so indexed spec streams keep
-// wire-index keys, and falls back to k.next above every key committed so far.
-func (k *toolCallKeys) newKey(delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
-	if _, used := k.created[delta.Index]; delta.JSON.Index.Valid() && !used {
-		return delta.Index
-	}
-	return k.next
-}
-
-// newestWithID returns the most recently created call with id by creation
-// sequence so follow-up deltas attach to it even when wire indexes arrive out
-// of order.
-func (k *toolCallKeys) newestWithID(toolCalls map[int64]streamToolCall, id string) (int64, bool) {
-	found := false
-	var newest int64
-	for key, tc := range toolCalls {
-		if tc.id == id && (!found || k.created[key] > k.created[newest]) {
-			newest = key
-			found = true
-		}
-	}
-	return newest, found
+	return latest
 }
 
 // responseCapture holds the raw HTTP response of a call so response headers
@@ -626,7 +491,7 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 	stream := o.client.Chat.Completions.NewStreaming(ctx, *params, capture.requestOptions(o.headerFunc, append(callUARequestOptions(call), callHeadersRequestOptions(call)...))...)
 	isActiveText := false
 	toolCalls := make(map[int64]streamToolCall)
-	callKeys := newToolCallKeys()
+	latestUnindexedKey := firstUnindexedToolCallKey
 
 	providerMetadata := fantasy.ProviderMetadata{
 		Name: &ProviderMetadata{},
@@ -713,9 +578,16 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 					}
 
 					for _, toolCallDelta := range choice.Delta.ToolCalls {
-						key := callKeys.resolve(toolCalls, toolCallDelta)
+						if !toolCallDelta.JSON.Index.Valid() {
+							latestUnindexedKey = unindexedToolCallKey(toolCalls, latestUnindexedKey, toolCallDelta.ID)
+							toolCallDelta.Index = latestUnindexedKey
 
-						if existingToolCall, ok := toolCalls[key]; ok {
+							// PROSE: the tool-call-N fallback numbers index-less calls from 0 instead of using the huge negative key.
+							fallbackID := fmt.Sprintf("tool-call-%d", latestUnindexedKey-firstUnindexedToolCallKey)
+							toolCallDelta.ID = cmp.Or(toolCallDelta.ID, fallbackID)
+						}
+
+						if existingToolCall, ok := toolCalls[toolCallDelta.Index]; ok {
 							if toolCallDelta.Function.Arguments != "" {
 								existingToolCall.arguments += toolCallDelta.Function.Arguments
 								if !yield(fantasy.StreamPart{
@@ -726,8 +598,7 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 									return
 								}
 							}
-							toolCalls[key] = existingToolCall
-							callKeys.commit(toolCallDelta, key)
+							toolCalls[toolCallDelta.Index] = existingToolCall
 						} else {
 							// Some provider like Ollama may send empty tool calls or miss some fields.
 							// We'll skip when we don't have enough info and also assume sane defaults.
@@ -735,8 +606,7 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 								continue
 							}
 							toolCallDelta.Type = cmp.Or(toolCallDelta.Type, "function")
-							idFromWire := toolCallDelta.ID != ""
-							toolCallDelta.ID = cmp.Or(toolCallDelta.ID, fmt.Sprintf("tool-call-%d", key))
+							toolCallDelta.ID = cmp.Or(toolCallDelta.ID, fmt.Sprintf("tool-call-%d", toolCallDelta.Index))
 
 							if toolCallDelta.Type != "function" {
 								yield(fantasy.StreamPart{
@@ -753,13 +623,11 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 							}) {
 								return
 							}
-							toolCalls[key] = streamToolCall{
-								id:         toolCallDelta.ID,
-								name:       toolCallDelta.Function.Name,
-								arguments:  toolCallDelta.Function.Arguments,
-								idFromWire: idFromWire,
+							toolCalls[toolCallDelta.Index] = streamToolCall{
+								id:        toolCallDelta.ID,
+								name:      toolCallDelta.Function.Name,
+								arguments: toolCallDelta.Function.Arguments,
 							}
-							callKeys.commit(toolCallDelta, key)
 
 							if toolCallDelta.Function.Arguments != "" {
 								if !yield(fantasy.StreamPart{
@@ -859,11 +727,10 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 				return
 			}
 
-			// Finalize tool calls in key order (wire-index order for
-			// indexed-only streams; first-seen order for synthetic and
-			// remapped calls). When truncated, skip ToolCall parts to
-			// prevent agents from dispatching calls with incomplete
-			// arguments.
+			// PROSE: stale, keys are wire indexes for indexed calls and a separate range below them for index-less calls, so "index order" means index-less calls in arrival order, then indexed calls by wire index.
+			// Finalize tool calls in index order after the stream completes.
+			// When truncated, skip ToolCall parts to prevent agents from
+			// dispatching calls with incomplete arguments.
 			indices := make([]int64, 0, len(toolCalls))
 			for idx := range toolCalls {
 				indices = append(indices, idx)
