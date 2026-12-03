@@ -170,12 +170,20 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`a:f={"x":1}`, `b:f={"x":2}`},
 		},
 		{
-			name: "id-less whole calls continue one call",
+			name: "id-less whole calls start one call each",
 			chunks: []string{
 				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
 				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":2}"}}`),
 			},
-			want: []string{`tool-call-0:f={"x":1}{"x":2}`},
+			want: []string{`tool-call-0:f={"x":1}`, `tool-call-1:f={"x":2}`},
+		},
+		{
+			name: "indexed opener continued by an index-less fragment",
+			chunks: []string{
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"function":{"arguments":"1}"}}`),
+			},
+			want: []string{`a:f={"x":1}`},
 		},
 		{
 			name: "indexed deltas are unchanged",
