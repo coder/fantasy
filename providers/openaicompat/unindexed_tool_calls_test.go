@@ -178,6 +178,22 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`tool-call-0:f={"x":1}`, `tool-call-1:f={"x":2}`},
 		},
 		{
+			name: "id-less fragments repeating the name before the arguments complete",
+			chunks: []string{
+				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"type":"function","function":{"name":"f","arguments":"1}"}}`),
+			},
+			want: []string{`tool-call-0:f={"x":1}`},
+		},
+		{
+			name: "opener with an id continued by id-less named fragments",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"type":"function","function":{"name":"f","arguments":"1}"}}`),
+			},
+			want: []string{`a:f={"x":1}`},
+		},
+		{
 			name: "indexed opener continued by an index-less fragment",
 			chunks: []string{
 				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
