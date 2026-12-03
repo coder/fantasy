@@ -581,13 +581,13 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 					}
 
 					for _, toolCallDelta := range choice.Delta.ToolCalls {
-						if !toolCallDelta.JSON.Index.Valid() {
+						fallbackNumber := toolCallDelta.Index
+							if !toolCallDelta.JSON.Index.Valid() {
 							latestUnindexedKey = unindexedToolCallKey(toolCalls, latestUnindexedKey, toolCallDelta.ID)
-							toolCallDelta.Index = latestUnindexedKey
+								toolCallDelta.Index = latestUnindexedKey
 
 							// Number index-less fallback IDs from 0 instead of the negative map key.
-							fallbackID := fmt.Sprintf("tool-call-%d", latestUnindexedKey-firstUnindexedToolCallKey)
-							toolCallDelta.ID = cmp.Or(toolCallDelta.ID, fallbackID)
+							fallbackNumber = latestUnindexedKey - firstUnindexedToolCallKey
 						}
 
 						if existingToolCall, ok := toolCalls[toolCallDelta.Index]; ok {
@@ -609,7 +609,7 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 								continue
 							}
 							toolCallDelta.Type = cmp.Or(toolCallDelta.Type, "function")
-							toolCallDelta.ID = cmp.Or(toolCallDelta.ID, fmt.Sprintf("tool-call-%d", toolCallDelta.Index))
+							toolCallDelta.ID = cmp.Or(toolCallDelta.ID, fmt.Sprintf("tool-call-%d", fallbackNumber))
 
 							if toolCallDelta.Type != "function" {
 								yield(fantasy.StreamPart{
