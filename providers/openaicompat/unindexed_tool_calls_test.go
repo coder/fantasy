@@ -154,6 +154,15 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`a:f={"x":1}`},
 		},
 		{
+			name: "nameless fragments with a fresh id each",
+			chunks: []string{
+				chunk(`{"id":"call_A","type":"function","function":{"name":"list_dir","arguments":""}}`),
+				chunk(`{"id":"frag1","function":{"arguments":"{\"pa"}}`),
+				chunk(`{"id":"frag2","function":{"arguments":"th\": 1}"}}`),
+			},
+			want: []string{`call_A:list_dir={"path": 1}`},
+		},
+		{
 			name: "two calls in one chunk",
 			chunks: []string{
 				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}},{"id":"b","type":"function","function":{"name":"f","arguments":"{\"x\":2}"}}`),
