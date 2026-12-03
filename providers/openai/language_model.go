@@ -155,12 +155,11 @@ type streamToolCall struct {
 // calls in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
-// PROSE: stale, a named index-less delta now starts a new call unless its non-empty id equals the latest call's id, and a nameless delta continues the latest call of any kind (indexed or index-less), or starts one when there is none; new keys come from next, which advances only once a call is stored there.
 // unindexedToolCallKey returns the toolCalls key for a delta without an index,
-// which the SDK decodes as 0. The first call uses latest, and a later delta
-// starts a new call only when it carries a function name and a non-empty id
-// different from the latest index-less call's id; nameless fragments and empty
-// deltas continue latest, which stays reusable until a call is stored there.
+// which the SDK decodes as 0. A named delta starts a new call from *next unless
+// its non-empty id equals toolCalls[latest]'s id; a nameless delta continues
+// latest (indexed or index-less), or starts a new call when none exists. *next
+// advances only after a call is stored there.
 func unindexedToolCallKey(toolCalls map[int64]streamToolCall, latest int64, next *int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	if current, ok := toolCalls[latest]; ok {
 		sameCall := delta.ID != "" && delta.ID == current.id
@@ -592,12 +591,12 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 						if !toolCallDelta.JSON.Index.Valid() {
 							toolCallDelta.Index = unindexedToolCallKey(toolCalls, latestKey, &nextUnindexedKey, toolCallDelta)
 
-							// PROSE: stale, the number is only used when the delta creates an index-less call; when it continues an indexed call the value is meaningless and unused.
-							// Number index-less fallback IDs from 0 instead of the negative map key.
+							// Number new index-less fallback IDs from 0; unused when continuing an existing call.
 							fallbackNumber = toolCallDelta.Index - firstUnindexedToolCallKey
 						}
 
-						// PROSE: latestKey follows the latest call of either kind that a non-empty delta touched, so an index-less fragment can continue an indexed opener as it did on coder_2_33.
+						// Track the latest call of either kind touched by a non-empty delta
+						// so an index-less fragment can continue an indexed opener.
 						if toolCallDelta.Function.Name != "" || toolCallDelta.Function.Arguments != "" {
 							latestKey = toolCallDelta.Index
 						}
