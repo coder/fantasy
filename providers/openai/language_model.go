@@ -582,9 +582,9 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 
 					for _, toolCallDelta := range choice.Delta.ToolCalls {
 						fallbackNumber := toolCallDelta.Index
-							if !toolCallDelta.JSON.Index.Valid() {
+						if !toolCallDelta.JSON.Index.Valid() {
 							latestUnindexedKey = unindexedToolCallKey(toolCalls, latestUnindexedKey, toolCallDelta.ID)
-								toolCallDelta.Index = latestUnindexedKey
+							toolCallDelta.Index = latestUnindexedKey
 
 							// Number index-less fallback IDs from 0 instead of the negative map key.
 							fallbackNumber = latestUnindexedKey - firstUnindexedToolCallKey
