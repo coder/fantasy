@@ -205,6 +205,14 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`a:f={"x":1}`},
 		},
 		{
+			name: "id-less whole call after a complete call with an id",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
+				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":2}"}}`),
+			},
+			want: []string{`a:f={"x":1}`, `tool-call-1:f={"x":2}`},
+		},
+		{
 			name: "id-less parameterless calls start one call each",
 			chunks: []string{
 				chunk(`{"type":"function","function":{"name":"now","arguments":""}}`),
