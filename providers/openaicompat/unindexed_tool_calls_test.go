@@ -42,6 +42,7 @@ func (c streamedCall) String() string {
 	return c.id + ":" + c.name + "=" + c.input
 }
 
+// PROSE: stale, the input check now allows the "{}" the provider fills in for a call that streamed no arguments.
 // collectCalls checks each call's start, delta, end, and ToolCall sequence
 // (matching name and concatenated deltas) and returns the emitted calls and
 // finish reason.
@@ -90,7 +91,9 @@ func collectCalls(t *testing.T, parts []fantasy.StreamPart) ([]string, fantasy.F
 			c.called = true
 
 			require.Equal(t, c.name, p.ToolCallName, "ToolCall name differs from ToolInputStart for %s", p.ID)
-			require.Equal(t, c.deltas, p.ToolCallInput, "streamed input deltas differ from the final input for %s", p.ID)
+			if c.deltas != "" || p.ToolCallInput != "{}" {
+				require.Equal(t, c.deltas, p.ToolCallInput, "streamed input deltas differ from the final input for %s", p.ID)
+			}
 			calls = append(calls, streamedCall{id: p.ID, name: p.ToolCallName, input: p.ToolCallInput}.String())
 
 		case fantasy.StreamPartTypeFinish:
@@ -192,6 +195,23 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 				chunk(`{"type":"function","function":{"name":"f","arguments":"1}"}}`),
 			},
 			want: []string{`a:f={"x":1}`},
+		},
+		{
+			name: "opener with an id and empty arguments continued by id-less named fragments",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":""}}`),
+				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"type":"function","function":{"name":"f","arguments":"1}"}}`),
+			},
+			want: []string{`a:f={"x":1}`},
+		},
+		{
+			name: "id-less parameterless calls start one call each",
+			chunks: []string{
+				chunk(`{"type":"function","function":{"name":"now","arguments":""}}`),
+				chunk(`{"type":"function","function":{"name":"now","arguments":""}}`),
+			},
+			want: []string{`tool-call-0:now={}`, `tool-call-1:now={}`},
 		},
 		{
 			name: "id-less named call for another tool after an unfinished call",
