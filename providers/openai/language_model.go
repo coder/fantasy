@@ -148,6 +148,8 @@ type streamToolCall struct {
 	name        string
 	arguments   string
 	hasFinished bool
+	// PROSE: idFromWire is false when id is the tool-call-N fallback; an opener with a provider-sent id and empty arguments is the only empty-argument call that id-less same-name fragments continue.
+	idFromWire bool
 }
 
 // firstUnindexedToolCallKey starts index-less call keys at math.MinInt64,
@@ -155,6 +157,7 @@ type streamToolCall struct {
 // calls in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
+// PROSE: stale, an id-less same-name delta also continues latest when latest has a provider-sent id and empty arguments; with a fallback id and empty arguments it still starts a new call.
 // unindexedToolCallKey returns the toolCalls key for a delta without an index,
 // which the SDK decodes as 0. A named delta starts a new call from *next unless
 // its non-empty id equals toolCalls[latest]'s id, or it has no id with the same
@@ -172,6 +175,9 @@ func unindexedToolCallKey(toolCalls map[int64]streamToolCall, latest int64, next
 		}
 
 		sameName := delta.ID == "" && delta.Function.Name == current.name
+		if sameName && current.arguments == "" && current.idFromWire {
+			return latest
+		}
 		if sameName && current.arguments != "" && !json.Valid([]byte(current.arguments)) {
 			return latest
 		}
@@ -629,6 +635,7 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 								continue
 							}
 							toolCallDelta.Type = cmp.Or(toolCallDelta.Type, "function")
+							idFromWire := toolCallDelta.ID != ""
 							toolCallDelta.ID = cmp.Or(toolCallDelta.ID, fmt.Sprintf("tool-call-%d", fallbackNumber))
 
 							if toolCallDelta.Type != "function" {
@@ -647,9 +654,10 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 								return
 							}
 							toolCalls[toolCallDelta.Index] = streamToolCall{
-								id:        toolCallDelta.ID,
-								name:      toolCallDelta.Function.Name,
-								arguments: toolCallDelta.Function.Arguments,
+								id:         toolCallDelta.ID,
+								name:       toolCallDelta.Function.Name,
+								arguments:  toolCallDelta.Function.Arguments,
+								idFromWire: idFromWire,
 							}
 
 							if toolCallDelta.Function.Arguments != "" {
