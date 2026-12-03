@@ -194,6 +194,14 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`a:f={"x":1}`},
 		},
 		{
+			name: "id-less named call for another tool after an unfinished call",
+			chunks: []string{
+				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"type":"function","function":{"name":"g","arguments":"{\"y\":2}"}}`),
+			},
+			want: []string{`tool-call-0:f={"x":`, `tool-call-1:g={"y":2}`},
+		},
+		{
 			name: "indexed opener continued by an index-less fragment",
 			chunks: []string{
 				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
