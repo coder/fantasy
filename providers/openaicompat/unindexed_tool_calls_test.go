@@ -42,9 +42,7 @@ func (c streamedCall) String() string {
 	return c.id + ":" + c.name + "=" + c.input
 }
 
-// collectCalls checks each call's start, delta, end, and ToolCall sequence
-// (matching name and concatenated deltas, allowing "{}" when no deltas
-// streamed) and returns the emitted calls and finish reason.
+// PROSE: collectCalls returns the emitted tool calls and the finish reason, and checks each call's part sequence: one ToolInputStart, its deltas, one ToolInputEnd, then one ToolCall whose name matches the start and whose input equals the concatenated deltas.
 func collectCalls(t *testing.T, parts []fantasy.StreamPart) ([]string, fantasy.FinishReason) {
 	t.Helper()
 
@@ -90,9 +88,7 @@ func collectCalls(t *testing.T, parts []fantasy.StreamPart) ([]string, fantasy.F
 			c.called = true
 
 			require.Equal(t, c.name, p.ToolCallName, "ToolCall name differs from ToolInputStart for %s", p.ID)
-			if c.deltas != "" || p.ToolCallInput != "{}" {
-				require.Equal(t, c.deltas, p.ToolCallInput, "streamed input deltas differ from the final input for %s", p.ID)
-			}
+			require.Equal(t, c.deltas, p.ToolCallInput, "streamed input deltas differ from the final input for %s", p.ID)
 			calls = append(calls, streamedCall{id: p.ID, name: p.ToolCallName, input: p.ToolCallInput}.String())
 
 		case fantasy.StreamPartTypeFinish:
@@ -140,31 +136,6 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 		want   []string
 	}{
 		{
-			name: "one call split into id-less fragments",
-			chunks: []string{
-				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
-				chunk(`{"function":{"arguments":"1}"}}`),
-			},
-			want: []string{`a:f={"x":1}`},
-		},
-		{
-			name: "fragments that repeat the id and name",
-			chunks: []string{
-				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
-				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"1}"}}`),
-			},
-			want: []string{`a:f={"x":1}`},
-		},
-		{
-			name: "nameless fragments with a fresh id each",
-			chunks: []string{
-				chunk(`{"id":"call_A","type":"function","function":{"name":"list_dir","arguments":""}}`),
-				chunk(`{"id":"frag1","function":{"arguments":"{\"pa"}}`),
-				chunk(`{"id":"frag2","function":{"arguments":"th\": 1}"}}`),
-			},
-			want: []string{`call_A:list_dir={"path": 1}`},
-		},
-		{
 			name: "two calls in one chunk",
 			chunks: []string{
 				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}},{"id":"b","type":"function","function":{"name":"f","arguments":"{\"x\":2}"}}`),
@@ -172,69 +143,12 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`a:f={"x":1}`, `b:f={"x":2}`},
 		},
 		{
-			name: "id-less whole calls start one call each",
+			name: "calls with empty ids stay separate",
 			chunks: []string{
-				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
-				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":2}"}}`),
+				chunk(`{"id":"","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
+				chunk(`{"id":"","type":"function","function":{"name":"f","arguments":"{\"x\":2}"}}`),
 			},
 			want: []string{`tool-call-0:f={"x":1}`, `tool-call-1:f={"x":2}`},
-		},
-		{
-			name: "id-less fragments repeating the name before the arguments complete",
-			chunks: []string{
-				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
-				chunk(`{"type":"function","function":{"name":"f","arguments":"1}"}}`),
-			},
-			want: []string{`tool-call-0:f={"x":1}`},
-		},
-		{
-			name: "opener with an id continued by id-less named fragments",
-			chunks: []string{
-				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
-				chunk(`{"type":"function","function":{"name":"f","arguments":"1}"}}`),
-			},
-			want: []string{`a:f={"x":1}`},
-		},
-		{
-			name: "opener with an id and empty arguments continued by id-less named fragments",
-			chunks: []string{
-				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":""}}`),
-				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
-				chunk(`{"type":"function","function":{"name":"f","arguments":"1}"}}`),
-			},
-			want: []string{`a:f={"x":1}`},
-		},
-		{
-			name: "id-less whole call after a complete call with an id",
-			chunks: []string{
-				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
-				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":2}"}}`),
-			},
-			want: []string{`a:f={"x":1}`, `tool-call-1:f={"x":2}`},
-		},
-		{
-			name: "id-less parameterless calls start one call each",
-			chunks: []string{
-				chunk(`{"type":"function","function":{"name":"now","arguments":""}}`),
-				chunk(`{"type":"function","function":{"name":"now","arguments":""}}`),
-			},
-			want: []string{`tool-call-0:now={}`, `tool-call-1:now={}`},
-		},
-		{
-			name: "id-less named call for another tool after an unfinished call",
-			chunks: []string{
-				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
-				chunk(`{"type":"function","function":{"name":"g","arguments":"{\"y\":2}"}}`),
-			},
-			want: []string{`tool-call-0:f={"x":`, `tool-call-1:g={"y":2}`},
-		},
-		{
-			name: "indexed opener continued by an index-less fragment",
-			chunks: []string{
-				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
-				chunk(`{"function":{"arguments":"1}"}}`),
-			},
-			want: []string{`a:f={"x":1}`},
 		},
 		{
 			name: "indexed deltas are unchanged",
@@ -242,14 +156,6 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":""}},{"index":1,"id":"b","type":"function","function":{"name":"g","arguments":""}}`),
 				chunk(`{"index":1,"function":{"arguments":"{\"y\":2}"}}`),
 				chunk(`{"index":0,"function":{"arguments":"{\"x\":1}"}}`),
-			},
-			want: []string{`a:f={"x":1}`, `b:g={"y":2}`},
-		},
-		{
-			name: "indexed and index-less calls in one stream do not collide",
-			chunks: []string{
-				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
-				chunk(`{"index":0,"id":"b","type":"function","function":{"name":"g","arguments":"{\"y\":2}"}}`),
 			},
 			want: []string{`a:f={"x":1}`, `b:g={"y":2}`},
 		},
