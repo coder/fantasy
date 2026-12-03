@@ -155,16 +155,17 @@ type streamToolCall struct {
 // calls in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
+// PROSE: stale, only a named delta with a new non-empty id starts a new call; nameless fragments and empty deltas continue latest whatever their id.
 // unindexedToolCallKey returns the toolCalls key for a delta without an index,
 // which the SDK decodes as 0. A new non-empty id starts a new call; anything
 // else continues latest, which stays reusable until a call is stored there.
-func unindexedToolCallKey(toolCalls map[int64]streamToolCall, latest int64, id string) int64 {
+func unindexedToolCallKey(toolCalls map[int64]streamToolCall, latest int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	current, ok := toolCalls[latest]
 	if !ok {
 		return latest
 	}
 
-	if id != "" && id != current.id {
+	if delta.Function.Name != "" && delta.ID != "" && delta.ID != current.id {
 		return latest + 1
 	}
 	return latest
@@ -584,7 +585,7 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 					for _, toolCallDelta := range choice.Delta.ToolCalls {
 						fallbackNumber := toolCallDelta.Index
 						if !toolCallDelta.JSON.Index.Valid() {
-							latestUnindexedKey = unindexedToolCallKey(toolCalls, latestUnindexedKey, toolCallDelta.ID)
+							latestUnindexedKey = unindexedToolCallKey(toolCalls, latestUnindexedKey, toolCallDelta)
 							toolCallDelta.Index = latestUnindexedKey
 
 							// Number index-less fallback IDs from 0 instead of the negative map key.
