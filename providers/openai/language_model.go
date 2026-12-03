@@ -155,13 +155,12 @@ type streamToolCall struct {
 // calls in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
-// PROSE: stale, the unfinished-arguments continuation now also requires the delta's name to equal latest's name; a different name starts a new call.
 // unindexedToolCallKey returns the toolCalls key for a delta without an index,
 // which the SDK decodes as 0. A named delta starts a new call from *next unless
-// its non-empty id equals toolCalls[latest]'s id, or it has no id while
-// latest's arguments are non-empty and not yet valid JSON; a nameless delta
-// continues latest (indexed or index-less), or starts a new call when none
-// exists. *next advances only after a call is stored there.
+// its non-empty id equals toolCalls[latest]'s id, or it has no id with the same
+// tool name while latest's arguments are non-empty and not yet valid JSON; a
+// nameless delta continues latest (indexed or index-less), or starts a new call
+// when none exists. *next advances only after a call is stored there.
 func unindexedToolCallKey(toolCalls map[int64]streamToolCall, latest int64, next *int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	if current, ok := toolCalls[latest]; ok {
 		if delta.Function.Name == "" {
