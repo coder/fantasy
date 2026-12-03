@@ -42,7 +42,9 @@ func (c streamedCall) String() string {
 	return c.id + ":" + c.name + "=" + c.input
 }
 
-// PROSE: collectCalls returns the emitted tool calls and the finish reason, and checks each call's part sequence: one ToolInputStart, its deltas, one ToolInputEnd, then one ToolCall whose name matches the start and whose input equals the concatenated deltas.
+// collectCalls checks each call's start, delta, end, and ToolCall sequence
+// (matching name and concatenated deltas) and returns the emitted calls and
+// finish reason.
 func collectCalls(t *testing.T, parts []fantasy.StreamPart) ([]string, fantasy.FinishReason) {
 	t.Helper()
 

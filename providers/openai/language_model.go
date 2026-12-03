@@ -150,7 +150,9 @@ type streamToolCall struct {
 	hasFinished bool
 }
 
-// PROSE: index-less calls take keys from math.MinInt64 upward, below any wire index, so they never collide with indexed calls and finalize first, in arrival order.
+// firstUnindexedToolCallKey starts index-less call keys at math.MinInt64,
+// far below any wire index providers send so they sort before indexed calls
+// in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
 // responseCapture holds the raw HTTP response of a call so response headers
@@ -567,7 +569,9 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 					for _, toolCallDelta := range choice.Delta.ToolCalls {
 						fallbackNumber := toolCallDelta.Index
 
-						// PROSE: a tool call without an index is one whole call (Google's OpenAI-compatible endpoint sends each parallel call whole, with name, id and complete arguments, and no index), so it always gets a fresh key and goes through the new-call path; its fallback id is numbered from 0.
+						// Providers that omit tool_calls[].index (such as Google's
+						// OpenAI-compatible endpoint) send each parallel call whole,
+						// so each entry takes a fresh key and zero-based fallback id.
 						if !toolCallDelta.JSON.Index.Valid() {
 							toolCallDelta.Index = nextUnindexedKey
 							fallbackNumber = nextUnindexedKey - firstUnindexedToolCallKey
@@ -714,10 +718,10 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 				return
 			}
 
-			// PROSE: stale, keys are wire indexes for indexed calls and a separate range below them for index-less calls, so the order is index-less calls in arrival order, then indexed calls by wire index.
-			// Finalize tool calls in index order after the stream completes.
-			// When truncated, skip ToolCall parts to prevent agents from
-			// dispatching calls with incomplete arguments.
+			// Finalize tool calls in key order (index-less calls in arrival
+			// order, then indexed calls by wire index). When truncated,
+			// skip ToolCall parts to prevent agents from dispatching calls
+			// with incomplete arguments.
 			indices := make([]int64, 0, len(toolCalls))
 			for idx := range toolCalls {
 				indices = append(indices, idx)
