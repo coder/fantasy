@@ -123,6 +123,36 @@ func TestStream_UnindexedGeminiParallelToolCalls(t *testing.T) {
 	require.Equal(t, fantasy.FinishReasonStop, finish)
 }
 
+// PROSE: TestStream_UnindexedGeminiLengthSuppressesToolCalls replays a live gemini-3.1-pro-preview capture that ends with finish_reason "length" after two complete index-less calls; both calls end their input but none is dispatched.
+func TestStream_UnindexedGeminiLengthSuppressesToolCalls(t *testing.T) {
+	t.Parallel()
+
+	capture, err := os.ReadFile("testdata/gemini_unindexed_length.sse")
+	require.NoError(t, err)
+
+	var (
+		inputEnds int
+		toolCalls int
+		finish    fantasy.FinishReason
+	)
+	for _, p := range streamFrom(t, string(capture)) {
+		switch p.Type {
+		case fantasy.StreamPartTypeError:
+			t.Fatalf("stream error: %v", p.Error)
+		case fantasy.StreamPartTypeToolInputEnd:
+			inputEnds++
+		case fantasy.StreamPartTypeToolCall:
+			toolCalls++
+		case fantasy.StreamPartTypeFinish:
+			finish = p.FinishReason
+		}
+	}
+
+	require.Equal(t, 2, inputEnds)
+	require.Zero(t, toolCalls)
+	require.Equal(t, fantasy.FinishReasonLength, finish)
+}
+
 func TestStream_UnindexedToolCallShapes(t *testing.T) {
 	t.Parallel()
 
