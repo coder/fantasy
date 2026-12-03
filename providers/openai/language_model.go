@@ -148,7 +148,7 @@ type streamToolCall struct {
 	name        string
 	arguments   string
 	hasFinished bool
-	// PROSE: idFromWire is false when id is the tool-call-N fallback; an opener with a provider-sent id and empty arguments is the only empty-argument call that id-less same-name fragments continue.
+	// idFromWire is false when id is the synthesized tool-call-N fallback.
 	idFromWire bool
 }
 
@@ -157,13 +157,14 @@ type streamToolCall struct {
 // calls in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
-// PROSE: stale, an id-less same-name delta also continues latest when latest has a provider-sent id and empty arguments; with a fallback id and empty arguments it still starts a new call.
 // unindexedToolCallKey returns the toolCalls key for a delta without an index,
 // which the SDK decodes as 0. A named delta starts a new call from *next unless
 // its non-empty id equals toolCalls[latest]'s id, or it has no id with the same
-// tool name while latest's arguments are non-empty and not yet valid JSON; a
-// nameless delta continues latest (indexed or index-less), or starts a new call
-// when none exists. *next advances only after a call is stored there.
+// tool name while latest has empty arguments and a provider-sent id (with a
+// fallback id each named delta starts a new call so parameterless calls stay
+// separate) or non-empty incomplete JSON arguments; a nameless delta continues
+// latest (indexed or index-less), or starts a new call when none exists. *next
+// advances only after a call is stored there.
 func unindexedToolCallKey(toolCalls map[int64]streamToolCall, latest int64, next *int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	if current, ok := toolCalls[latest]; ok {
 		if delta.Function.Name == "" {

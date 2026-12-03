@@ -42,10 +42,9 @@ func (c streamedCall) String() string {
 	return c.id + ":" + c.name + "=" + c.input
 }
 
-// PROSE: stale, the input check now allows the "{}" the provider fills in for a call that streamed no arguments.
 // collectCalls checks each call's start, delta, end, and ToolCall sequence
-// (matching name and concatenated deltas) and returns the emitted calls and
-// finish reason.
+// (matching name and concatenated deltas, allowing "{}" when no deltas
+// streamed) and returns the emitted calls and finish reason.
 func collectCalls(t *testing.T, parts []fantasy.StreamPart) ([]string, fantasy.FinishReason) {
 	t.Helper()
 
