@@ -155,10 +155,11 @@ type streamToolCall struct {
 // calls in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
-// PROSE: stale, only a named delta with a new non-empty id starts a new call; nameless fragments and empty deltas continue latest whatever their id.
 // unindexedToolCallKey returns the toolCalls key for a delta without an index,
-// which the SDK decodes as 0. A new non-empty id starts a new call; anything
-// else continues latest, which stays reusable until a call is stored there.
+// which the SDK decodes as 0. The first call uses latest, and a later delta
+// starts a new call only when it carries a function name and a non-empty id
+// different from the latest index-less call's id; nameless fragments and empty
+// deltas continue latest, which stays reusable until a call is stored there.
 func unindexedToolCallKey(toolCalls map[int64]streamToolCall, latest int64, delta openai.ChatCompletionChunkChoiceDeltaToolCall) int64 {
 	current, ok := toolCalls[latest]
 	if !ok {
