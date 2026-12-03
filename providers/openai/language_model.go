@@ -150,8 +150,9 @@ type streamToolCall struct {
 	hasFinished bool
 }
 
-// firstUnindexedToolCallKey starts index-less call keys at math.MinInt64 so
-// they never collide with wire indexes and sort before them in arrival order.
+// firstUnindexedToolCallKey starts index-less call keys at math.MinInt64,
+// staying far below any wire index providers send so they sort before indexed
+// calls in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
 // unindexedToolCallKey returns the toolCalls key for a delta without an index,
