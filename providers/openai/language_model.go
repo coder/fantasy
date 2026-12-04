@@ -155,15 +155,19 @@ type streamToolCall struct {
 // in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
+// PROSE: say first that an entry with an empty function name always continues latest, since a call cannot run without a name; this replaces the removed "The function name is ignored" sentence and the whitespace-only known limit, which no longer hold, and the id rules below now apply to named entries only.
 // continuesLatestToolCall reports whether an index-less entry continues latest.
 // With a non-empty id, the entry continues latest only when id matches
 // latest.id; without an id, it continues latest while latest.arguments is not a
-// complete JSON object. The function name is ignored. Known limits for id-less
+// complete JSON object. Known limits for id-less
 // entries: an entry after an empty-arguments call continues latest
-// (indistinguishable from a fragment), a whitespace-only entry after a complete
-// object starts a new call, and a call with incomplete JSON absorbs a following
-// id-less call.
-func continuesLatestToolCall(latest streamToolCall, id string) bool {
+// (indistinguishable from a fragment), and a call with incomplete JSON absorbs
+// a following id-less call.
+func continuesLatestToolCall(latest streamToolCall, name, id string) bool {
+	if name == "" {
+		return true
+	}
+
 	if id != "" {
 		return id == latest.id
 	}
@@ -598,7 +602,7 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 						// Omitted tool_calls[].index decodes as 0; assign a key outside
 						// the wire-index range unless continuing the latest call.
 						if !toolCallDelta.JSON.Index.Valid() {
-							if latest, ok := toolCalls[latestKey]; ok && continuesLatestToolCall(latest, toolCallDelta.ID) {
+							if latest, ok := toolCalls[latestKey]; ok && continuesLatestToolCall(latest, toolCallDelta.Function.Name, toolCallDelta.ID) {
 								toolCallDelta.Index = latestKey
 							} else {
 								// Advance only after a call is stored so a skipped empty
