@@ -152,6 +152,48 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			},
 			want: []string{`tool-call-0:f={"x":1}`, `tool-call-1:f={"x":2}`},
 		},
+		{
+			name: "fragments without id or name after an opener",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"function":{"arguments":"1}"}}`),
+			},
+			want: []string{`a:f={"x":1}`},
+		},
+		{
+			name: "fragments repeating the id and name",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"1}"}}`),
+			},
+			want: []string{`a:f={"x":1}`},
+		},
+		{
+			name: "indexed opener followed by index-less fragments",
+			chunks: []string{
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"function":{"arguments":"1}"}}`),
+			},
+			want: []string{`a:f={"x":1}`},
+		},
+		{
+			name: "different id while the latest arguments are incomplete",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"id":"b","type":"function","function":{"name":"g","arguments":"{\"y\":"}}`),
+				chunk(`{"function":{"arguments":"2}"}}`),
+			},
+			want: []string{`a:f={"x":`, `b:g={"y":2}`},
+		},
+		{
+			// PROSE: this is the documented default for the undecidable case: after a name-only opener with empty arguments, an id-less entry with a name continues the call.
+			name: "id-less entry after a name-only opener with empty arguments",
+			chunks: []string{
+				chunk(`{"type":"function","function":{"name":"f","arguments":""}}`),
+				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
+			},
+			want: []string{`tool-call-0:f={"x":1}`},
+		},
 	}
 
 	for _, tt := range tests {
