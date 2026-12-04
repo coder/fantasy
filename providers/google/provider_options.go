@@ -41,6 +41,7 @@ const (
 	ThinkingLevelLow     ThinkingLevel = "LOW"
 	ThinkingLevelMedium  ThinkingLevel = "MEDIUM"
 	ThinkingLevelHigh    ThinkingLevel = "HIGH"
+	ThinkingLevelXHigh   ThinkingLevel = "XHIGH"
 	ThinkingLevelMinimal ThinkingLevel = "MINIMAL"
 )
 
