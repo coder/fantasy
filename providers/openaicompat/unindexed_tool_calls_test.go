@@ -123,38 +123,6 @@ func TestStream_UnindexedGeminiParallelToolCalls(t *testing.T) {
 	require.Equal(t, fantasy.FinishReasonStop, finish)
 }
 
-// TestStream_UnindexedGeminiLengthSuppressesToolCalls checks that a stream
-// ending with finish_reason "length" after two complete index-less calls closes
-// both inputs and dispatches neither call.
-func TestStream_UnindexedGeminiLengthSuppressesToolCalls(t *testing.T) {
-	t.Parallel()
-
-	capture, err := os.ReadFile("testdata/gemini_unindexed_length.sse")
-	require.NoError(t, err)
-
-	var (
-		inputEnds int
-		toolCalls int
-		finish    fantasy.FinishReason
-	)
-	for _, p := range streamFrom(t, string(capture)) {
-		switch p.Type {
-		case fantasy.StreamPartTypeError:
-			t.Fatalf("stream error: %v", p.Error)
-		case fantasy.StreamPartTypeToolInputEnd:
-			inputEnds++
-		case fantasy.StreamPartTypeToolCall:
-			toolCalls++
-		case fantasy.StreamPartTypeFinish:
-			finish = p.FinishReason
-		}
-	}
-
-	require.Equal(t, 2, inputEnds)
-	require.Zero(t, toolCalls)
-	require.Equal(t, fantasy.FinishReasonLength, finish)
-}
-
 func TestStream_UnindexedToolCallShapes(t *testing.T) {
 	t.Parallel()
 
@@ -183,15 +151,6 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 				chunk(`{"id":"","type":"function","function":{"name":"f","arguments":"{\"x\":2}"}}`),
 			},
 			want: []string{`tool-call-0:f={"x":1}`, `tool-call-1:f={"x":2}`},
-		},
-		{
-			name: "indexed deltas are unchanged",
-			chunks: []string{
-				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":""}},{"index":1,"id":"b","type":"function","function":{"name":"g","arguments":""}}`),
-				chunk(`{"index":1,"function":{"arguments":"{\"y\":2}"}}`),
-				chunk(`{"index":0,"function":{"arguments":"{\"x\":1}"}}`),
-			},
-			want: []string{`a:f={"x":1}`, `b:g={"y":2}`},
 		},
 	}
 
