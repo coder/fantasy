@@ -155,14 +155,16 @@ type streamToolCall struct {
 // in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
-// PROSE: say first that an entry with an empty function name always continues latest, since a call cannot run without a name; this replaces the removed "The function name is ignored" sentence and the whitespace-only known limit, which no longer hold, and the id rules below now apply to named entries only.
 // continuesLatestToolCall reports whether an index-less entry continues latest.
-// With a non-empty id, the entry continues latest only when id matches
-// latest.id; without an id, it continues latest while latest.arguments is not a
-// complete JSON object. Known limits for id-less
-// entries: an entry after an empty-arguments call continues latest
-// (indistinguishable from a fragment), and a call with incomplete JSON absorbs
-// a following id-less call.
+// An entry with an empty function name always continues latest, since a call
+// cannot run without a name. For named entries: a non-empty id continues latest
+// only when it equals latest.id, and an empty id continues latest while
+// latest.arguments is not a complete JSON object. Known limits for named,
+// id-less entries: an entry after a call with empty arguments continues it
+// (indistinguishable from a fragment), an entry with empty arguments after a
+// complete JSON object starts a new call dispatched with "{}"
+// (indistinguishable from a parameterless call), and a call with incomplete
+// JSON absorbs a following named id-less call.
 func continuesLatestToolCall(latest streamToolCall, name, id string) bool {
 	if name == "" {
 		return true
@@ -508,8 +510,7 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 	toolCalls := make(map[int64]streamToolCall)
 	nextUnindexedKey := firstUnindexedToolCallKey
 	// latestKey tracks the most recently created or appended call (indexed or
-	// not), starting on an unused key so the first index-less entry starts a
-	// new call.
+	// not); its starting key is unused until the first call is created.
 	latestKey := firstUnindexedToolCallKey
 
 	providerMetadata := fantasy.ProviderMetadata{
