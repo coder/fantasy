@@ -580,10 +580,11 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 						// order: a provider-sent id matching an earlier call continues that
 						// call; a nameless entry continues latestKey when one exists; otherwise
 						// the entry takes a fresh key outside the wire-index range for the
-						// new-call path. Continuing appends arguments only. Observed streams
-						// send name and id on the opening delta and neither on fragments;
-						// id-less fragments that repeat the function name split into separate
-						// calls.
+						// new-call path. Continuing appends arguments only. This assumes the
+						// standard delta shape where a call's first delta carries its name and
+						// id and later deltas carry neither; any id-less entry that repeats a
+						// function name starts a new call (dispatched with "{}" if its
+						// arguments are empty).
 						if !toolCallDelta.JSON.Index.Valid() {
 							_, hasLatest := toolCalls[latestKey]
 							if key, ok := toolCallKeysByWireID[toolCallDelta.ID]; ok {
