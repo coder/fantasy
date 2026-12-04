@@ -194,6 +194,33 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			},
 			want: []string{`tool-call-0:f={"x":1}`},
 		},
+		{
+			name: "empty indexed delta does not become the latest call",
+			chunks: []string{
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"index":1,"id":"b","type":"function","function":{"name":"g","arguments":"{\"y\":"}}`),
+				chunk(`{"index":0,"function":{"arguments":""}}`),
+				chunk(`{"function":{"arguments":"2}"}}`),
+				chunk(`{"index":0,"function":{"arguments":"1}"}}`),
+			},
+			want: []string{`a:f={"x":1}`, `b:g={"y":2}`},
+		},
+		{
+			name: "skipped empty entry consumes no fallback number",
+			chunks: []string{
+				chunk(`{}`),
+				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
+			},
+			want: []string{`tool-call-0:f={"x":1}`},
+		},
+		{
+			name: "matching id continues after complete arguments and ignores the name",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
+				chunk(`{"id":"a","type":"function","function":{"name":"g","arguments":" "}}`),
+			},
+			want: []string{`a:f={"x":1} `},
+		},
 	}
 
 	for _, tt := range tests {
