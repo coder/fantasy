@@ -42,6 +42,7 @@ func (c streamedCall) String() string {
 	return c.id + ":" + c.name + "=" + c.input
 }
 
+// PROSE: stale, the input check allows the "{}" filled in for a call that streamed no arguments.
 // collectCalls checks each call's start, delta, end, and ToolCall sequence
 // (matching name and concatenated deltas) and returns the emitted calls and
 // finish reason.
@@ -90,7 +91,9 @@ func collectCalls(t *testing.T, parts []fantasy.StreamPart) ([]string, fantasy.F
 			c.called = true
 
 			require.Equal(t, c.name, p.ToolCallName, "ToolCall name differs from ToolInputStart for %s", p.ID)
-			require.Equal(t, c.deltas, p.ToolCallInput, "streamed input deltas differ from the final input for %s", p.ID)
+			if c.deltas != "" || p.ToolCallInput != "{}" {
+				require.Equal(t, c.deltas, p.ToolCallInput, "streamed input deltas differ from the final input for %s", p.ID)
+			}
 			calls = append(calls, streamedCall{id: p.ID, name: p.ToolCallName, input: p.ToolCallInput}.String())
 
 		case fantasy.StreamPartTypeFinish:
@@ -186,13 +189,39 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`a:f={"x":`, `b:g={"y":2}`},
 		},
 		{
-			// Ambiguous case: defaults to continuing the opener.
-			name: "id-less entry after a name-only opener with empty arguments",
+			name: "named id-less entry after a name-only opener starts a new call",
 			chunks: []string{
 				chunk(`{"type":"function","function":{"name":"f","arguments":""}}`),
 				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
 			},
-			want: []string{`tool-call-0:f={"x":1}`},
+			want: []string{`tool-call-0:f={}`, `tool-call-1:f={"x":1}`},
+		},
+		{
+			name: "nameless fragments routed by id to openers with empty arguments",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":""}}`),
+				chunk(`{"id":"b","type":"function","function":{"name":"f","arguments":""}}`),
+				chunk(`{"id":"a","function":{"arguments":"{\"x\":1}"}}`),
+				chunk(`{"id":"b","function":{"arguments":"{\"x\":2}"}}`),
+			},
+			want: []string{`a:f={"x":1}`, `b:f={"x":2}`},
+		},
+		{
+			name: "named id-less calls with empty arguments stay separate",
+			chunks: []string{
+				chunk(`{"type":"function","function":{"name":"now","arguments":""}}`),
+				chunk(`{"type":"function","function":{"name":"now","arguments":""}}`),
+			},
+			want: []string{`tool-call-0:now={}`, `tool-call-1:now={}`},
+		},
+		{
+			// PROSE: documented limit: id-less fragments that repeat the name split into separate calls; never observed in a real capture.
+			name: "id-less fragment repeating the name starts a new call",
+			chunks: []string{
+				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"type":"function","function":{"name":"f","arguments":"1}"}}`),
+			},
+			want: []string{`tool-call-0:f={"x":`, `tool-call-1:f=1}`},
 		},
 		{
 			name: "empty indexed delta does not become the latest call",
