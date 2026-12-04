@@ -186,7 +186,7 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`a:f={"x":`, `b:g={"y":2}`},
 		},
 		{
-			// PROSE: this is the documented default for the undecidable case: after a name-only opener with empty arguments, an id-less entry with a name continues the call.
+			// Ambiguous case: defaults to continuing the opener.
 			name: "id-less entry after a name-only opener with empty arguments",
 			chunks: []string{
 				chunk(`{"type":"function","function":{"name":"f","arguments":""}}`),
