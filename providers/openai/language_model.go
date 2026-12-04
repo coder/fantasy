@@ -595,9 +595,12 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 							if latest, ok := toolCalls[latestKey]; ok && continuesLatestToolCall(latest, toolCallDelta.ID) {
 								toolCallDelta.Index = latestKey
 							} else {
+								// PROSE: the next index-less key advances only once a call is stored on it, so an index-less entry skipped by the empty-delta guard consumes no fallback number.
+								if _, used := toolCalls[nextUnindexedKey]; used {
+									nextUnindexedKey++
+								}
 								toolCallDelta.Index = nextUnindexedKey
 								fallbackNumber = nextUnindexedKey - firstUnindexedToolCallKey
-								nextUnindexedKey++
 							}
 						}
 
@@ -611,9 +614,9 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 								}) {
 									return
 								}
+								latestKey = toolCallDelta.Index
 							}
 							toolCalls[toolCallDelta.Index] = existingToolCall
-							latestKey = toolCallDelta.Index
 						} else {
 							// Some provider like Ollama may send empty tool calls or miss some fields.
 							// We'll skip when we don't have enough info and also assume sane defaults.
