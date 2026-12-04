@@ -221,6 +221,22 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			},
 			want: []string{`a:f={"x":1} `},
 		},
+		{
+			name: "nameless entry with a new id continues the latest call",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"id":"frag1","function":{"arguments":"1}"}}`),
+			},
+			want: []string{`a:f={"x":1}`},
+		},
+		{
+			name: "nameless whitespace after complete arguments continues the latest call",
+			chunks: []string{
+				chunk(`{"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":1}"}}`),
+				chunk(`{"function":{"arguments":" "}}`),
+			},
+			want: []string{`a:f={"x":1} `},
+		},
 	}
 
 	for _, tt := range tests {
