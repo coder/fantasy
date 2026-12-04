@@ -279,3 +279,55 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 		})
 	}
 }
+
+// PROSE: TestStream_UnindexedToolCallWireIDs covers routing index-less entries by provider-sent id when ids repeat across calls; it compares only the emitted ToolCall parts, since collectCalls requires unique ids.
+func TestStream_UnindexedToolCallWireIDs(t *testing.T) {
+	t.Parallel()
+
+	chunk := func(toolCalls string) string {
+		return `data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[` + toolCalls + `]}}]}` + "\n\n"
+	}
+	const end = `data: {"id":"c","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n" +
+		"data: [DONE]\n\n"
+
+	tests := []struct {
+		name   string
+		chunks []string
+		want   []string
+	}{
+		{
+			name: "wire id equal to a fallback id starts a new call",
+			chunks: []string{
+				chunk(`{"index":1,"type":"function","function":{"name":"first","arguments":"{\"x\":1}"}}`),
+				chunk(`{"id":"tool-call-1","type":"function","function":{"name":"second","arguments":"{\"y\":2}"}}`),
+			},
+			want: []string{`tool-call-1:second={"y":2}`, `tool-call-1:first={"x":1}`},
+		},
+		{
+			name: "duplicate wire id routes to the first call created with it",
+			chunks: []string{
+				chunk(`{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
+				chunk(`{"index":1,"id":"a","type":"function","function":{"name":"g","arguments":"{\"y\":2}"}}`),
+				chunk(`{"id":"a","function":{"arguments":"1}"}}`),
+			},
+			want: []string{`a:f={"x":1}`, `a:g={"y":2}`},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var calls []string
+			for _, p := range streamFrom(t, strings.Join(tt.chunks, "")+end) {
+				switch p.Type {
+				case fantasy.StreamPartTypeError:
+					t.Fatalf("stream error: %v", p.Error)
+				case fantasy.StreamPartTypeToolCall:
+					calls = append(calls, streamedCall{id: p.ID, name: p.ToolCallName, input: p.ToolCallInput}.String())
+				}
+			}
+			require.Equal(t, tt.want, calls)
+		})
+	}
+}
