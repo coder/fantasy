@@ -155,6 +155,22 @@ type streamToolCall struct {
 // in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
+// PROSE: continuesLatestToolCall decides whether an entry without an index continues latest: a non-empty id is the call's identity, so it continues only when it equals latest's id; without an id, a complete JSON object cannot be extended, so the entry continues latest only while latest's arguments are not one. The function name never decides. Undecidable case: latest has empty arguments and the entry has no id but a name; it continues, as before the fix.
+func continuesLatestToolCall(latest streamToolCall, id string) bool {
+	if id != "" {
+		return id == latest.id
+	}
+	return !isCompleteJSONObject(latest.arguments)
+}
+
+// PROSE: isCompleteJSONObject reports whether arguments, trimmed, form one complete JSON object.
+func isCompleteJSONObject(arguments string) bool {
+	trimmed := strings.TrimSpace(arguments)
+	return strings.HasPrefix(trimmed, "{") &&
+		strings.HasSuffix(trimmed, "}") &&
+		json.Valid([]byte(trimmed))
+}
+
 // responseCapture holds the raw HTTP response of a call so response headers
 // can be surfaced through provider metadata. Capturing is only enabled when
 // a header func is configured on the language model.
@@ -481,6 +497,8 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 	isActiveText := false
 	toolCalls := make(map[int64]streamToolCall)
 	nextUnindexedKey := firstUnindexedToolCallKey
+	// PROSE: latestKey is the key of the call most recently created or appended to, indexed or not; it starts on a key no call has yet, so the first index-less entry finds no latest call.
+	latestKey := firstUnindexedToolCallKey
 
 	providerMetadata := fantasy.ProviderMetadata{
 		Name: &ProviderMetadata{},
@@ -569,13 +587,18 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 					for _, toolCallDelta := range choice.Delta.ToolCalls {
 						fallbackNumber := toolCallDelta.Index
 
+						// PROSE: stale, an entry without an index now continues the latest call (indexed or not) or starts a new one by continuesLatestToolCall; only a new call takes a fresh key and zero-based fallback id.
 						// Providers that omit tool_calls[].index (such as Google's
 						// OpenAI-compatible endpoint) send each parallel call whole,
 						// so each entry takes a fresh key and zero-based fallback id.
 						if !toolCallDelta.JSON.Index.Valid() {
-							toolCallDelta.Index = nextUnindexedKey
-							fallbackNumber = nextUnindexedKey - firstUnindexedToolCallKey
-							nextUnindexedKey++
+							if latest, ok := toolCalls[latestKey]; ok && continuesLatestToolCall(latest, toolCallDelta.ID) {
+								toolCallDelta.Index = latestKey
+							} else {
+								toolCallDelta.Index = nextUnindexedKey
+								fallbackNumber = nextUnindexedKey - firstUnindexedToolCallKey
+								nextUnindexedKey++
+							}
 						}
 
 						if existingToolCall, ok := toolCalls[toolCallDelta.Index]; ok {
@@ -590,6 +613,7 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 								}
 							}
 							toolCalls[toolCallDelta.Index] = existingToolCall
+							latestKey = toolCallDelta.Index
 						} else {
 							// Some provider like Ollama may send empty tool calls or miss some fields.
 							// We'll skip when we don't have enough info and also assume sane defaults.
@@ -619,6 +643,7 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 								name:      toolCallDelta.Function.Name,
 								arguments: toolCallDelta.Function.Arguments,
 							}
+							latestKey = toolCallDelta.Index
 
 							if toolCallDelta.Function.Arguments != "" {
 								if !yield(fantasy.StreamPart{
