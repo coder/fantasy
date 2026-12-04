@@ -155,32 +155,17 @@ type streamToolCall struct {
 // in arrival order.
 const firstUnindexedToolCallKey int64 = math.MinInt64
 
-// continuesLatestToolCall reports whether an index-less entry continues latest.
-// An entry with an empty function name always continues latest, since a call
-// cannot run without a name. For named entries: a non-empty id continues latest
-// only when it equals latest.id, and an empty id continues latest while
-// latest.arguments is not a complete JSON object. Known limits for named,
-// id-less entries: an entry after a call with empty arguments continues it
-// (indistinguishable from a fragment), an entry with empty arguments after a
-// complete JSON object starts a new call dispatched with "{}"
-// (indistinguishable from a parameterless call), and a call with incomplete
-// JSON absorbs a following named id-less call.
-func continuesLatestToolCall(latest streamToolCall, name, id string) bool {
-	if name == "" {
-		return true
+// PROSE: toolCallKeyByID returns the key of a stored call (indexed or index-less) whose id equals id; a non-empty id identifies a call, so an index-less entry carrying it continues that call. It scans toolCalls rather than keeping an id map, since streams hold a handful of calls and a map would need updating at every creation site.
+func toolCallKeyByID(toolCalls map[int64]streamToolCall, id string) (int64, bool) {
+	if id == "" {
+		return 0, false
 	}
-
-	if id != "" {
-		return id == latest.id
+	for key, tc := range toolCalls {
+		if tc.id == id {
+			return key, true
+		}
 	}
-	return !isCompleteJSONObject(latest.arguments)
-}
-
-func isCompleteJSONObject(arguments string) bool {
-	trimmed := strings.TrimSpace(arguments)
-	return strings.HasPrefix(trimmed, "{") &&
-		strings.HasSuffix(trimmed, "}") &&
-		json.Valid([]byte(trimmed))
+	return 0, false
 }
 
 // responseCapture holds the raw HTTP response of a call so response headers
@@ -600,10 +585,14 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 					for _, toolCallDelta := range choice.Delta.ToolCalls {
 						fallbackNumber := toolCallDelta.Index
 
+						// PROSE: stale, an index-less entry continues the stored call with its id, else a nameless entry continues the latest call, else it starts a new call on a key outside the wire-index range. Basis: in every real capture a call's first delta carries name and id and later deltas carry neither, so a name opens a call, an id identifies one, and a nameless entry continues one. Documented limit: id-less fragments that repeat the name on every chunk split into separate calls (never observed).
 						// Omitted tool_calls[].index decodes as 0; assign a key outside
 						// the wire-index range unless continuing the latest call.
 						if !toolCallDelta.JSON.Index.Valid() {
-							if latest, ok := toolCalls[latestKey]; ok && continuesLatestToolCall(latest, toolCallDelta.Function.Name, toolCallDelta.ID) {
+							_, hasLatest := toolCalls[latestKey]
+							if key, ok := toolCallKeyByID(toolCalls, toolCallDelta.ID); ok {
+								toolCallDelta.Index = key
+							} else if hasLatest && toolCallDelta.Function.Name == "" {
 								toolCallDelta.Index = latestKey
 							} else {
 								// Advance only after a call is stored so a skipped empty
