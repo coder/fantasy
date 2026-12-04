@@ -42,10 +42,9 @@ func (c streamedCall) String() string {
 	return c.id + ":" + c.name + "=" + c.input
 }
 
-// PROSE: stale, the input check allows the "{}" filled in for a call that streamed no arguments.
 // collectCalls checks each call's start, delta, end, and ToolCall sequence
-// (matching name and concatenated deltas) and returns the emitted calls and
-// finish reason.
+// (matching name and concatenated deltas, allowing "{}" when no deltas
+// streamed) and returns the emitted calls and finish reason.
 func collectCalls(t *testing.T, parts []fantasy.StreamPart) ([]string, fantasy.FinishReason) {
 	t.Helper()
 
@@ -215,7 +214,7 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 			want: []string{`tool-call-0:now={}`, `tool-call-1:now={}`},
 		},
 		{
-			// PROSE: documented limit: id-less fragments that repeat the name split into separate calls; never observed in a real capture.
+			// Documented limit: id-less fragments repeating the name split into separate calls.
 			name: "id-less fragment repeating the name starts a new call",
 			chunks: []string{
 				chunk(`{"type":"function","function":{"name":"f","arguments":"{\"x\":"}}`),
@@ -280,7 +279,9 @@ func TestStream_UnindexedToolCallShapes(t *testing.T) {
 	}
 }
 
-// PROSE: TestStream_UnindexedToolCallWireIDs covers routing index-less entries by provider-sent id when ids repeat across calls; it compares only the emitted ToolCall parts, since collectCalls requires unique ids.
+// TestStream_UnindexedToolCallWireIDs checks routing by provider-sent id when
+// ids repeat across calls; it compares emitted ToolCall parts directly because
+// collectCalls requires unique ids.
 func TestStream_UnindexedToolCallWireIDs(t *testing.T) {
 	t.Parallel()
 

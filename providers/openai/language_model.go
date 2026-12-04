@@ -484,7 +484,9 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 	// latestKey tracks the most recently created or appended call (indexed or
 	// not); its starting key is unused until the first call is created.
 	latestKey := firstUnindexedToolCallKey
-	// PROSE: toolCallKeysByWireID maps each id the provider sent to the key of the first call created with it, indexed or index-less; fallback tool-call-N ids are never recorded and entries are never overwritten, so an index-less entry with a wire id continues that first call deterministically.
+	// toolCallKeysByWireID maps each provider-sent id to the key of the first
+	// call created with it (indexed or index-less); synthesized tool-call-N
+	// fallback ids are never stored and existing entries are not overwritten.
 	toolCallKeysByWireID := make(map[string]int64)
 
 	providerMetadata := fantasy.ProviderMetadata{
@@ -574,9 +576,14 @@ func (o languageModel) Stream(ctx context.Context, call fantasy.Call) (fantasy.S
 					for _, toolCallDelta := range choice.Delta.ToolCalls {
 						fallbackNumber := toolCallDelta.Index
 
-						// PROSE: stale, an index-less entry continues the stored call with its id, else a nameless entry continues the latest call, else it starts a new call on a key outside the wire-index range. Basis: in every real capture a call's first delta carries name and id and later deltas carry neither, so a name opens a call, an id identifies one, and a nameless entry continues one. Documented limit: id-less fragments that repeat the name on every chunk split into separate calls (never observed).
-						// Omitted tool_calls[].index decodes as 0; assign a key outside
-						// the wire-index range unless continuing the latest call.
+						// Omitted tool_calls[].index decodes as 0. Route index-less entries in
+						// order: a provider-sent id matching an earlier call continues that
+						// call; a nameless entry continues latestKey when one exists; otherwise
+						// the entry takes a fresh key outside the wire-index range for the
+						// new-call path. Continuing appends arguments only. Observed streams
+						// send name and id on the opening delta and neither on fragments;
+						// id-less fragments that repeat the function name split into separate
+						// calls.
 						if !toolCallDelta.JSON.Index.Valid() {
 							_, hasLatest := toolCalls[latestKey]
 							if key, ok := toolCallKeysByWireID[toolCallDelta.ID]; ok {
