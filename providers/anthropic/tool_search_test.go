@@ -50,8 +50,6 @@ func TestToolSearchRequest(t *testing.T) {
 			if output == nil {
 				output = fantasy.ToolResultOutputContentText{Text: "search output"}
 			}
-			options := &ToolReferenceOptions{ToolNames: tc.names}
-			before := append([]string(nil), tc.names...)
 			prompt := append(testPrompt(),
 				fantasy.Message{Role: fantasy.MessageRoleAssistant, Content: []fantasy.MessagePart{
 					fantasy.ToolCallPart{ToolCallID: "call_1", ToolName: "find", Input: "{}"},
@@ -61,7 +59,7 @@ func TestToolSearchRequest(t *testing.T) {
 					Content: []fantasy.MessagePart{fantasy.ToolResultPart{
 						ToolCallID:      "call_1",
 						Output:          output,
-						ProviderOptions: fantasy.ProviderOptions{Name: options},
+						ProviderOptions: NewToolReferenceOptions(tc.names...),
 					}},
 					ProviderOptions: NewProviderCacheControlOptions(&ProviderCacheControlOptions{CacheControl: CacheControl{Type: "ephemeral"}}),
 				},
@@ -76,7 +74,8 @@ func TestToolSearchRequest(t *testing.T) {
 			require.NoError(t, err)
 			require.JSONEq(t, tc.content, string(content))
 			require.NotNil(t, result["cache_control"], "the message cache breakpoint must survive")
-			require.Equal(t, before, options.ToolNames, "the caller's prompt must not change")
+			unsent := prompt[len(prompt)-1].Content[0].(fantasy.ToolResultPart)
+			require.Equal(t, NewToolReferenceOptions(tc.names...), unsent.ProviderOptions, "the caller's prompt must not change")
 
 			sent, _ := call.body["tools"].([]any)
 			require.Len(t, sent, len(tc.tools))
@@ -93,7 +92,7 @@ func TestToolSearchOptionsRoundTrip(t *testing.T) {
 
 	for _, options := range []fantasy.ProviderOptions{
 		NewToolOptions(&ToolOptions{DeferLoading: true}),
-		{Name: &ToolReferenceOptions{ToolNames: []string{"echo"}}},
+		NewToolReferenceOptions("echo"),
 	} {
 		data, err := json.Marshal(options)
 		require.NoError(t, err)

@@ -2,7 +2,6 @@ package anthropic
 
 import (
 	"encoding/json"
-	"maps"
 	"slices"
 	"strings"
 
@@ -33,7 +32,9 @@ func init() {
 	})
 }
 
-// ToolOptions configures a function tool for the Anthropic provider.
+// ToolOptions configures a function tool for the Anthropic provider. It takes
+// the place of cache control options, which Anthropic rejects on a deferred
+// tool.
 type ToolOptions struct {
 	// DeferLoading keeps the tool definition out of the model's context, and
 	// so out of the cached prompt prefix, until a tool result references it.
@@ -69,8 +70,12 @@ func NewToolOptions(opts *ToolOptions) fantasy.ProviderOptions {
 // ToolReferenceOptions makes a text tool result load deferred tools. The
 // result is sent as tool_reference blocks, which Anthropic expands into full
 // tool definitions, instead of its text. Names that the request does not
-// define as deferred tools are skipped, because Anthropic rejects them. The
-// text is sent when no name remains.
+// define as deferred tools are skipped, because Anthropic rejects names it
+// cannot resolve. The text is sent when no name remains, and by providers other
+// than Anthropic.
+//
+// It takes the place of cache control options on the tool result, so set the
+// cache breakpoint on the message instead.
 type ToolReferenceOptions struct {
 	ToolNames []string `json:"tool_names"`
 }
@@ -95,9 +100,16 @@ func (o *ToolReferenceOptions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// NewToolReferenceOptions creates tool result options that load the named
+// deferred tools.
+func NewToolReferenceOptions(toolNames ...string) fantasy.ProviderOptions {
+	return fantasy.ProviderOptions{Name: &ToolReferenceOptions{ToolNames: toolNames}}
+}
+
 // SupportsToolSearch reports whether the model accepts deferred tools and
 // tool_reference blocks, which shipped with Claude 4.5. Model IDs without a
-// recognizable version are reported as unsupported.
+// recognizable version are reported as unsupported. The platform that serves
+// the model must accept them too.
 func SupportsToolSearch(modelID string) bool {
 	if strings.Contains(strings.ToLower(modelID), "claude-mythos-preview") {
 		return true
@@ -129,8 +141,9 @@ func toolReferenceContent(names []string) []anthropic.ToolResultBlockParamConten
 	return content
 }
 
-// resolveToolReferences returns the prompt with every ToolReferenceOptions
-// limited to the deferred tools in tools. The input prompt is not modified.
+// resolveToolReferences returns a copy of the prompt whose tool references are
+// limited to the deferred tools in tools. History can outlive a tool, and
+// Anthropic rejects a request that references a tool it does not define.
 func resolveToolReferences(prompt fantasy.Prompt, tools []fantasy.Tool) fantasy.Prompt {
 	deferred := make(map[string]bool)
 	for _, tool := range tools {
@@ -138,44 +151,31 @@ func resolveToolReferences(prompt fantasy.Prompt, tools []fantasy.Tool) fantasy.
 			deferred[ft.Name] = true
 		}
 	}
-	var resolved fantasy.Prompt
-	for i, msg := range prompt {
+	resolved := slices.Clone(prompt)
+	for i, msg := range resolved {
 		if msg.Role != fantasy.MessageRoleTool {
 			continue
 		}
-		var content []fantasy.MessagePart
-		for j, part := range msg.Content {
+		content := slices.Clone(msg.Content)
+		for j, part := range content {
 			result, ok := fantasy.AsMessagePart[fantasy.ToolResultPart](part)
 			if !ok {
 				continue
 			}
 			names := toolReferences(result.ProviderOptions)
+			if len(names) == 0 {
+				continue
+			}
 			var known []string
 			for _, name := range names {
 				if deferred[name] && !slices.Contains(known, name) {
 					known = append(known, name)
 				}
 			}
-			if slices.Equal(names, known) {
-				continue
-			}
-			if content == nil {
-				content = slices.Clone(msg.Content)
-			}
-			result.ProviderOptions = maps.Clone(result.ProviderOptions)
-			result.ProviderOptions[Name] = &ToolReferenceOptions{ToolNames: known}
+			result.ProviderOptions = NewToolReferenceOptions(known...)
 			content[j] = result
 		}
-		if content == nil {
-			continue
-		}
-		if resolved == nil {
-			resolved = slices.Clone(prompt)
-		}
 		resolved[i].Content = content
-	}
-	if resolved == nil {
-		return prompt
 	}
 	return resolved
 }
