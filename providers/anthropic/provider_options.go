@@ -49,6 +49,8 @@ const (
 	TypeProviderCacheControl    = Name + ".cache_control_options"
 	TypeWebSearchResultMetadata = Name + ".web_search_result_metadata"
 	TypeRefusalMetadata         = Name + ".refusal_metadata"
+	TypeToolOptions             = Name + ".tool_options"
+	TypeToolReferenceOptions    = Name + ".tool_reference_options"
 )
 
 // Register Anthropic provider-specific types with the global registry.
@@ -76,6 +78,20 @@ func init() {
 	})
 	fantasy.RegisterProviderType(TypeWebSearchResultMetadata, func(data []byte) (fantasy.ProviderOptionsData, error) {
 		var v WebSearchResultMetadata
+		if err := json.Unmarshal(data, &v); err != nil {
+			return nil, err
+		}
+		return &v, nil
+	})
+	fantasy.RegisterProviderType(TypeToolOptions, func(data []byte) (fantasy.ProviderOptionsData, error) {
+		var v ToolOptions
+		if err := json.Unmarshal(data, &v); err != nil {
+			return nil, err
+		}
+		return &v, nil
+	})
+	fantasy.RegisterProviderType(TypeToolReferenceOptions, func(data []byte) (fantasy.ProviderOptionsData, error) {
+		var v ToolReferenceOptions
 		if err := json.Unmarshal(data, &v); err != nil {
 			return nil, err
 		}
@@ -362,4 +378,61 @@ func WebSearchTool(opts *WebSearchToolOptions) fantasy.ProviderDefinedTool {
 		tool.Args = args
 	}
 	return tool
+}
+
+// ToolOptions are Anthropic options for a function tool. They share the
+// provider key with cache control, which Anthropic rejects on a deferred tool.
+type ToolOptions struct {
+	// DeferLoading keeps the definition out of the cached prompt prefix until
+	// a tool_reference loads it.
+	DeferLoading bool `json:"defer_loading"`
+}
+
+// Options implements the ProviderOptions interface.
+func (*ToolOptions) Options() {}
+
+// MarshalJSON implements custom JSON marshaling with type info for ToolOptions.
+func (o ToolOptions) MarshalJSON() ([]byte, error) {
+	type plain ToolOptions
+	return fantasy.MarshalProviderType(TypeToolOptions, plain(o))
+}
+
+// UnmarshalJSON implements custom JSON unmarshaling with type info for ToolOptions.
+func (o *ToolOptions) UnmarshalJSON(data []byte) error {
+	type plain ToolOptions
+	var p plain
+	if err := fantasy.UnmarshalProviderType(data, &p); err != nil {
+		return err
+	}
+	*o = ToolOptions(p)
+	return nil
+}
+
+// ToolReferenceOptions sends a text tool result as tool_reference blocks
+// instead of its text. Every name must be in the request's tools, or
+// Anthropic rejects the request. Other providers ignore it and send the text.
+// It shares the provider key with cache control, so set a cache breakpoint for
+// the same result on the message.
+type ToolReferenceOptions struct {
+	ToolNames []string `json:"tool_names"`
+}
+
+// Options implements the ProviderOptions interface.
+func (*ToolReferenceOptions) Options() {}
+
+// MarshalJSON implements custom JSON marshaling with type info for ToolReferenceOptions.
+func (o ToolReferenceOptions) MarshalJSON() ([]byte, error) {
+	type plain ToolReferenceOptions
+	return fantasy.MarshalProviderType(TypeToolReferenceOptions, plain(o))
+}
+
+// UnmarshalJSON implements custom JSON unmarshaling with type info for ToolReferenceOptions.
+func (o *ToolReferenceOptions) UnmarshalJSON(data []byte) error {
+	type plain ToolReferenceOptions
+	var p plain
+	if err := fantasy.UnmarshalProviderType(data, &p); err != nil {
+		return err
+	}
+	*o = ToolReferenceOptions(p)
+	return nil
 }

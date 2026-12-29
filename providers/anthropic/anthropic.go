@@ -702,6 +702,25 @@ func GetCacheControl(providerOptions fantasy.ProviderOptions) *CacheControl {
 	return nil
 }
 
+func deferLoading(providerOptions fantasy.ProviderOptions) bool {
+	options, ok := providerOptions[Name].(*ToolOptions)
+	return ok && options.DeferLoading
+}
+
+func toolReferences(providerOptions fantasy.ProviderOptions) []anthropic.ToolResultBlockParamContentUnion {
+	options, ok := providerOptions[Name].(*ToolReferenceOptions)
+	if !ok {
+		return nil
+	}
+	blocks := make([]anthropic.ToolResultBlockParamContentUnion, 0, len(options.ToolNames))
+	for _, name := range options.ToolNames {
+		blocks = append(blocks, anthropic.ToolResultBlockParamContentUnion{
+			OfToolReference: &anthropic.ToolReferenceBlockParam{ToolName: name},
+		})
+	}
+	return blocks
+}
+
 // GetReasoningMetadata extracts reasoning metadata from provider options.
 func GetReasoningMetadata(providerOptions fantasy.ProviderOptions) *ReasoningOptionMetadata {
 	if anthropicOptions, ok := providerOptions[Name]; ok {
@@ -1003,6 +1022,9 @@ func (a languageModel) toTools(tools []fantasy.Tool, toolChoice *fantasy.ToolCho
 			if cacheControl != nil {
 				anthropicTool.CacheControl = anthropic.NewCacheControlEphemeralParam()
 			}
+			if deferLoading(ft.ProviderOptions) {
+				anthropicTool.DeferLoading = anthropic.Bool(true)
+			}
 			raw, err := json.Marshal(anthropic.ToolUnionParam{OfTool: &anthropicTool})
 			if err != nil {
 				warnings = append(warnings, fantasy.CallWarning{
@@ -1278,6 +1300,9 @@ func toPrompt(prompt fantasy.Prompt, sendReasoningData bool) ([]anthropic.TextBl
 										Text: content.Text,
 									},
 								},
+							}
+							if refs := toolReferences(result.ProviderOptions); len(refs) > 0 {
+								toolResultBlock.Content = refs
 							}
 						case fantasy.ToolResultContentTypeMedia:
 							content, ok := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentMedia](result.Output)
