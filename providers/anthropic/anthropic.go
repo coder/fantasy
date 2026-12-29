@@ -563,7 +563,7 @@ func (a languageModel) prepareParams(call fantasy.Call) (
 	if providerOptions.SendReasoning != nil {
 		sendReasoning = *providerOptions.SendReasoning
 	}
-	systemBlocks, messages, warnings := toPrompt(call.Prompt, sendReasoning)
+	systemBlocks, messages, warnings := toPrompt(resolveToolReferences(call.Prompt, call.Tools), sendReasoning)
 	if declaresComputerToolset(call.Tools) {
 		warnings = append(warnings, replayComputerToolsetCalls(messages)...)
 	}
@@ -1003,6 +1003,9 @@ func (a languageModel) toTools(tools []fantasy.Tool, toolChoice *fantasy.ToolCho
 			if cacheControl != nil {
 				anthropicTool.CacheControl = anthropic.NewCacheControlEphemeralParam()
 			}
+			if deferLoading(ft.ProviderOptions) {
+				anthropicTool.DeferLoading = anthropic.Bool(true)
+			}
 			raw, err := json.Marshal(anthropic.ToolUnionParam{OfTool: &anthropicTool})
 			if err != nil {
 				warnings = append(warnings, fantasy.CallWarning{
@@ -1272,12 +1275,16 @@ func toPrompt(prompt fantasy.Prompt, sendReasoningData bool) ([]anthropic.TextBl
 							if !ok {
 								continue
 							}
-							toolResultBlock.Content = []anthropic.ToolResultBlockParamContentUnion{
-								{
-									OfText: &anthropic.TextBlockParam{
-										Text: content.Text,
+							if references := toolReferences(result.ProviderOptions); len(references) > 0 {
+								toolResultBlock.Content = toolReferenceContent(references)
+							} else {
+								toolResultBlock.Content = []anthropic.ToolResultBlockParamContentUnion{
+									{
+										OfText: &anthropic.TextBlockParam{
+											Text: content.Text,
+										},
 									},
-								},
+								}
 							}
 						case fantasy.ToolResultContentTypeMedia:
 							content, ok := fantasy.AsToolResultOutputType[fantasy.ToolResultOutputContentMedia](result.Output)
