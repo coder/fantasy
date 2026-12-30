@@ -115,7 +115,8 @@ func TestStream_UnindexedGeminiParallelToolCalls(t *testing.T) {
 	capture, err := os.ReadFile("testdata/gemini_parallel_unindexed.sse")
 	require.NoError(t, err)
 
-	calls, finish := collectCalls(t, streamFrom(t, string(capture)))
+	parts := streamFrom(t, string(capture))
+	calls, finish := collectCalls(t, parts)
 
 	require.Equal(t, []string{
 		`call_6886726613787760133:get_weather={"city":"Paris"}`,
@@ -123,6 +124,19 @@ func TestStream_UnindexedGeminiParallelToolCalls(t *testing.T) {
 		`call_6886726613787761809:get_weather={"city":"Lima"}`,
 	}, calls)
 	require.Equal(t, fantasy.FinishReasonStop, finish)
+
+	// Gemini signs only the first call and expects the signature back on it.
+	var content []fantasy.MessagePart
+	for _, part := range parts {
+		if part.Type == fantasy.StreamPartTypeToolCall {
+			content = append(content, fantasy.ToolCallPart{ProviderOptions: fantasy.ProviderOptions(part.ProviderMetadata)})
+		}
+	}
+	messages, _ := ToPromptFunc(fantasy.Prompt{{Role: fantasy.MessageRoleAssistant, Content: content}}, Name, "m")
+	require.Len(t, messages, 1)
+	for i, call := range messages[0].GetToolCalls() {
+		require.Equal(t, i == 0, call.OfFunction.ExtraFields()["extra_content"] != nil, "call %d", i)
+	}
 }
 
 func TestStream_UnindexedToolCallShapes(t *testing.T) {
