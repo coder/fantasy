@@ -164,12 +164,16 @@ func (o responsesLanguageModel) prepareParams(call fantasy.Call) (*responses.Res
 		allowPreviousResponseToolOutputs = true
 	}
 
+	topLevelTools, inlineTools := splitInlineResponsesTools(call.Prompt, call.Tools, openaiOptions)
+
 	storeEnabled := openaiOptions != nil && openaiOptions.Store != nil && *openaiOptions.Store
-	var input responses.ResponseInputParam
-	var inputWarnings []fantasy.CallWarning
-	var err error
-	if allowPreviousResponseToolOutputs {
-		input, inputWarnings, err = toResponsesPromptWithValidation(call.Prompt, modelConfig.systemMessageMode, storeEnabled, true)
+	var (
+		input         responses.ResponseInputParam
+		inputWarnings []fantasy.CallWarning
+		err           error
+	)
+	if allowPreviousResponseToolOutputs || len(inlineTools) > 0 {
+		input, inputWarnings, err = toResponsesPromptWithOptions(call.Prompt, modelConfig.systemMessageMode, storeEnabled, allowPreviousResponseToolOutputs, inlineTools)
 	} else {
 		input, inputWarnings, err = toResponsesPrompt(call.Prompt, modelConfig.systemMessageMode, storeEnabled)
 	}
@@ -306,7 +310,7 @@ func (o responsesLanguageModel) prepareParams(call fantasy.Call) (*responses.Res
 		}
 	}
 
-	tools, toolChoice, toolWarnings := toResponsesTools(call.Tools, call.ToolChoice, openaiOptions)
+	tools, toolChoice, toolWarnings := toResponsesTools(topLevelTools, call.ToolChoice, openaiOptions)
 	warnings = append(warnings, toolWarnings...)
 
 	if len(tools) > 0 {
@@ -381,10 +385,10 @@ func responsesUsage(resp responses.Response) fantasy.Usage {
 }
 
 func toResponsesPrompt(prompt fantasy.Prompt, systemMessageMode string, store bool) (responses.ResponseInputParam, []fantasy.CallWarning, error) {
-	return toResponsesPromptWithValidation(prompt, systemMessageMode, store, false)
+	return toResponsesPromptWithOptions(prompt, systemMessageMode, store, false, nil)
 }
 
-func toResponsesPromptWithValidation(prompt fantasy.Prompt, systemMessageMode string, store bool, allowUnpairedFunctionCallOutputs bool) (responses.ResponseInputParam, []fantasy.CallWarning, error) {
+func toResponsesPromptWithOptions(prompt fantasy.Prompt, systemMessageMode string, store bool, allowUnpairedFunctionCallOutputs bool, inlineTools map[int][]responses.ToolUnionParam) (responses.ResponseInputParam, []fantasy.CallWarning, error) {
 	var input responses.ResponseInputParam
 	var warnings []fantasy.CallWarning
 
@@ -413,7 +417,7 @@ func toResponsesPromptWithValidation(prompt fantasy.Prompt, systemMessageMode st
 	// different messages; only the first one replays it.
 	replayedSearches := make(map[string]bool)
 	var dropped droppedSearches
-	for _, msg := range prompt {
+	for msgIdx, msg := range prompt {
 		switch msg.Role {
 		case fantasy.MessageRoleSystem:
 			var systemText string
@@ -745,6 +749,9 @@ func toResponsesPromptWithValidation(prompt fantasy.Prompt, systemMessageMode st
 				}
 
 				input = append(input, responses.ResponseInputItemParamOfFunctionCallOutput(toolResultPart.ToolCallID, outputStr))
+			}
+			if batch := inlineTools[msgIdx]; len(batch) > 0 {
+				input = append(input, responses.ResponseInputItemParamOfAdditionalTools(batch))
 			}
 		}
 	}
@@ -1124,15 +1131,7 @@ func toResponsesTools(tools []fantasy.Tool, toolChoice *fantasy.ToolChoice, opti
 			if !ok {
 				continue
 			}
-			openaiTools = append(openaiTools, responses.ToolUnionParam{
-				OfFunction: &responses.FunctionToolParam{
-					Name:        ft.Name,
-					Description: param.NewOpt(ft.Description),
-					Parameters:  ft.InputSchema,
-					Strict:      param.NewOpt(strictJSONSchema),
-					Type:        "function",
-				},
-			})
+			openaiTools = append(openaiTools, functionToolToResponsesParam(ft, strictJSONSchema))
 			continue
 		}
 		if IsComputerUseTool(tool) {
